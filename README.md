@@ -43,8 +43,10 @@ commands from the checkout root with GNU Make, Python 3, `glib-compile-schemas`
 - `make clean` removes only `build/`, leaving installations intact.
 
 Build, package and install automatically regenerate the schema and read the
-UUID from `metadata.json`. After installing for your user, follow the restart
-and enable instructions above.
+UUID from `metadata.json`. Use a real directory for `build/`. Installation
+refuses symbolic links at the UUID directory or any managed path inside it.
+Reinstalling preserves unrelated files, including cached icons. After installing
+for your user, follow the restart and enable instructions above.
 
 To inspect a staged installation without changing your GNOME Shell setup,
 replace the entire extensions directory with a temporary parent:

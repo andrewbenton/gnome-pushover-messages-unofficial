@@ -22,11 +22,14 @@ FILES := metadata.json extension.js prefs.js stylesheet.css LICENSE \
 	img/logo-bar.png img/logo-bar-dark.png \
 	img/logo-bar-symbolic.svg img/logo-bar-dark-symbolic.svg \
 	icons/pushover.png $(SCHEMA)
+PAYLOAD := $(FILES) schemas/gschemas.compiled
+PAYLOAD_DIRS := $(patsubst %/,%,$(sort $(dir $(PAYLOAD))))
 
 check:
 	glib-compile-schemas --strict --dry-run --schema-file=$(SCHEMA)
 
 schemas: check
+	@test ! -L build || { echo "Refusing symlinked build directory" >&2; exit 1; }
 	rm -rf build/payload
 	mkdir -p build/payload/schemas
 	glib-compile-schemas --strict --schema-file=$(SCHEMA) --targetdir=build/payload/schemas
@@ -37,12 +40,18 @@ build: schemas
 
 package: build
 	rm -f "build/$(UUID).shell-extension.zip"
-	cd build/payload && zip -q "../$(UUID).shell-extension.zip" $(FILES) schemas/gschemas.compiled
+	cd build/payload && zip -q "../$(UUID).shell-extension.zip" $(PAYLOAD)
 
 install: build
 	@test -n "$$INSTALL_ROOT" || { echo "INSTALL_ROOT must not be empty" >&2; exit 1; }
-	mkdir -p -- "$$INSTALL_ROOT/$(UUID)"
-	cp -R -- build/payload/. "$$INSTALL_ROOT/$(UUID)/"
+	# Check the UUID directory and all managed paths before copying any files.
+	@dest="$$INSTALL_ROOT/$(UUID)"; \
+	for suffix in '' $(addprefix /,$(PAYLOAD_DIRS) $(PAYLOAD)); do \
+		if test -L "$$dest$$suffix"; then \
+			echo "Refusing to install through symlink: $$dest$$suffix" >&2; exit 1; \
+		fi; \
+	done; \
+	mkdir -p -- "$$dest" && cp -R -- build/payload/. "$$dest/"
 
 clean:
 	rm -rf build
