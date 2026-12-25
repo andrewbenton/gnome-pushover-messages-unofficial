@@ -26,6 +26,7 @@ function feedback(state) {
         device: _('Re-enable this device on pushover.net and retry, or sign in to register again.'),
         rejected: _('Request rejected. Check your device on pushover.net and retry or sign in again.'),
         expired: _('Session rejected. Sign in again.'),
+        deleting: _('Deletion incomplete. Check settings permissions and retry.'),
         locked: _('Unlock the keyring to access your session.'),
         unavailable: _('Cannot access secure storage. Check your default keyring and retry.'),
         missing: _('Saved session missing. Sign in again.'),
@@ -124,7 +125,7 @@ export default GObject.registerClass(
 
             this.handler = settings.connect('changed', (_, key) => {
                 if (this.controller.attempt || this.removing ||
-                    (key === 'pending-deletions' && this.cleaning))
+                    (this.cleaning && (key === 'pending-deletions' || this.retryingDeletion)))
                     return;
                 if (key === 'connected')
                     this.syncSwitch();
@@ -152,8 +153,10 @@ export default GObject.registerClass(
                 return;
             if (unlock && !['locked', 'unavailable'].includes(result.kind)) {
                 this.cleaning = true;
+                this.retryingDeletion = this.settings.get_string('recovery') === 'deleting';
                 await this.store.cleanup(false, cancel);
                 this.cleaning = false;
+                this.retryingDeletion = false;
                 if (cancel.is_cancelled())
                     return;
                 if (result.kind === 'ok' && this.settings.get_string('recovery')) {
@@ -184,9 +187,11 @@ export default GObject.registerClass(
             const busy = state === 'busy' || state === 'loading';
             const idle = !busy && !challenge && !conflict && this.clean;
             const recovery = this.settings.get_string('recovery');
-            const blocked = ['locked', 'unavailable'].includes(state);
+            const blocked = ['locked', 'unavailable'].includes(state) || recovery === 'deleting';
             const form = idle && !blocked && (!active || !this.usable || !!recovery || this.switching);
-            const hint = pending ? '\n' + _('Deletion incomplete. Unlock and retry.') : '';
+            let hint = pending ? '\n' + _('Deletion incomplete. Unlock and retry.') : '';
+            if (recovery === 'deleting')
+                hint = state === 'deleting' ? '' : '\n' + feedback('deleting');
             this.status.subtitle = feedback(busy ? 'busy' : state) + hint;
             this.email.visible = this.password.visible = this.login.visible = form;
             this.device.visible = form || conflict || (active && this.usable && idle);

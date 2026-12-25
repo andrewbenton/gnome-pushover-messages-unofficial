@@ -35,8 +35,10 @@ even when notifications are off. Sign in once to set up secure storage.
   previous session paused. **Sign out** stops delivery and deletes the local
   session. It does not unregister your device on pushover.net.
 - If the keyring is locked, use **Unlock / Retry** in Settings. If deletion
-  was incomplete, retry after unlocking to remove the retired entry. The
-  extension ignores retired sessions and has no plaintext fallback.
+  was incomplete, retry after unlocking to remove the retired entry. If
+  Settings reports a permissions problem, restore write access to the
+  extension settings and retry. Retired sessions stay disabled during recovery.
+  The extension has no plaintext fallback.
 - Temporary connection failures retry with increasing delays up to five
   minutes. If Pushover rejects the session, sign in again. For a disabled
   device, re-enable it on pushover.net and retry, or sign in to register a

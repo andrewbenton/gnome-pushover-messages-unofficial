@@ -240,6 +240,49 @@ async function storageTests() {
         check((await f.store.load(true)).kind === 'empty', 'unlock cannot restore retired record');
         check(await f.store.cleanup() && !f.records.size, 'cleanup after unlock');
     }
+    const deniedQueue = fixture(login, registered, login);
+    await deniedQueue.start();
+    const {s, records, backend, store} = deniedQueue;
+    const original = activeRef(s);
+    s.set_strv = () => false;
+    await deniedQueue.start();
+    check(deniedQueue.state === 'unavailable' && !s.get_boolean('connected') &&
+        activeRef(s) === original && records.size === 1 && records.has(original),
+        'denied replacement leaves only the previous session, paused');
+    backend.locked = true;
+    check(!await store.signOut() && !activeRef(s) && s.get_string('session-ref') === original &&
+        s.get_string('recovery') === 'deleting', 'denied retirement retains a disabled deletion handle');
+    check(!await store.cleanup(), 'empty queue cannot report success during denied retirement');
+    const restarted = new SessionStore(settings(), backend);
+    check((await restarted.load(true)).kind === 'empty' && records.size === 1,
+        'unlock after restart cannot restore a session awaiting retirement');
+    check(await restarted.cleanup() && !records.size && !s.get_string('session-ref') &&
+        !s.get_string('recovery'), 'retry retires and removes the retained secret');
+
+    const refusedRemoval = fixture(login, registered);
+    await refusedRemoval.start();
+    const write = refusedRemoval.s.set_strv.bind(refusedRemoval.s);
+    refusedRemoval.s.set_strv = (key, refs) => refs.length > 0 && write(key, refs);
+    check(!await refusedRemoval.store.signOut() && !refusedRemoval.records.size &&
+        refusedRemoval.s.get_strv('pending-deletions').length === 1,
+        'denied queue removal reports incomplete cleanup');
+    check(await new SessionStore(settings(), refusedRemoval.backend).cleanup() &&
+        !refusedRemoval.s.get_strv('pending-deletions').length, 'retry after secret already removed');
+
+    const replacement = fixture(login, registered, login);
+    await replacement.start();
+    const previous = activeRef(replacement.s);
+    const enqueue = replacement.s.set_strv.bind(replacement.s);
+    replacement.s.set_strv = (key, refs) => !refs.includes(previous) && enqueue(key, refs);
+    replacement.backend.failDelete = true;
+    await replacement.start();
+    const [candidate] = replacement.s.get_strv('pending-deletions');
+    check(replacement.state === 'unavailable' && activeRef(replacement.s) === previous &&
+        !replacement.s.get_boolean('connected') && replacement.records.has(candidate),
+        'failed retirement during replacement retains rollback handle');
+    replacement.backend.failDelete = false;
+    check(await replacement.store.cleanup() && replacement.records.size === 1 &&
+        replacement.records.has(previous), 'retry removes only the unpublished candidate');
 }
 
 async function pollTests() {
