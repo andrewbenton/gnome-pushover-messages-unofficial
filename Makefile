@@ -45,13 +45,14 @@ package: build
 install: build
 	@test -n "$$INSTALL_ROOT" || { echo "INSTALL_ROOT must not be empty" >&2; exit 1; }
 	# Check the UUID directory and all managed paths before copying any files.
+	# Replace files so hard-linked backups and cached icons keep their contents.
 	@dest="$$INSTALL_ROOT/$(UUID)"; \
 	for suffix in '' $(addprefix /,$(PAYLOAD_DIRS) $(PAYLOAD)); do \
 		if test -L "$$dest$$suffix"; then \
 			echo "Refusing to install through symlink: $$dest$$suffix" >&2; exit 1; \
 		fi; \
 	done; \
-	mkdir -p -- "$$dest" && cp -R -- build/payload/. "$$dest/"
+	mkdir -p -- "$$dest" && cp -R --remove-destination -- build/payload/. "$$dest/"
 
 clean:
 	rm -rf build
