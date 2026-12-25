@@ -18,8 +18,8 @@ Service provider such as GNOME Keyring.
 Open **Pushover → Settings**, enter your case-sensitive email, password and a
 device name, then choose **Sign in**. If prompted, submit the current two-factor
 code, including any leading zeros. You can cancel or retry a rejected code.
-If a device name is taken, choose another or confirm takeover. Taking over a
-device can interrupt delivery to its previous client.
+Use 1–25 ASCII letters, digits, underscores or hyphens for the device name.
+If it is taken, edit the name and choose **Use new name**, or cancel.
 
 The [Pushover Open Client API](https://pushover.net/api/client#login) uses
 interactive login to receive messages. An application token is for sending

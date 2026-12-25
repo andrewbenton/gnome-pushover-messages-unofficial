@@ -107,6 +107,17 @@ function noLeaks(f) {
 }
 
 async function authTests() {
+    for (const name of ['', 'a'.repeat(26), ' GNOME', 'A\n', 'a.b', 'é', null]) {
+        const invalid = fixture();
+        await invalid.controller.start(email, password, name);
+        check(invalid.state === 'name' && !invalid.calls.length, 'reject invalid names before login');
+    }
+    const renamed = fixture(login, registered, login, registered);
+    for (const name of ['A', 'a9_-'.padEnd(25, 'x')]) {
+        await renamed.controller.start(email, password, name);
+        check(renamed.state === 'ok' && renamed.calls.at(-1).form.name === name,
+            'register each new valid name unchanged');
+    }
     const f = fixture(challenge, denied, login, registered);
     await Promise.all([f.start(), f.start()]);
     check(f.state === 'challenge' && f.calls.length === 1, 'one challenge');
@@ -148,22 +159,23 @@ async function authTests() {
         await cancelled.start();
         cancelled.controller.cancel();
         await cancelled.controller.submit(code);
-        await cancelled.controller.resolveConflict('GNOME', true);
+        await cancelled.controller.resolveConflict('Laptop');
         check(!activeRef(cancelled.s) && cancelled.calls.length === (reply === conflict ? 2 : 1),
             'cancel prompt');
     }
-    for (const [name, force] of [['GNOME', true], ['Laptop', false]]) {
+    {
         const c = fixture(login, conflict, registered);
         await c.start();
         check(c.state === 'conflict' && !c.controller.attempt.password, 'release password before conflict');
-        await c.controller.resolveConflict('Laptop', true);
+        await c.controller.resolveConflict('GNOME');
+        await c.controller.resolveConflict('bad name');
         await c.controller.resolveConflict();
         check(c.state === 'conflict' && c.calls.length === 2,
-            'edited or missing takeover target cannot trigger registration');
-        await c.controller.resolveConflict(name, force);
+            'require a different valid name before retrying');
+        await c.controller.resolveConflict('Laptop');
         const retry = c.calls[2].form;
         check(c.calls.length === 3 && retry.secret === secret &&
-            retry.name === name && (force ? retry.force === '1' : !retry.force), 'registration only');
+            retry.name === 'Laptop' && !('force' in retry), 'registration only');
     }
     for (const reply of [response({status: 0, errors: 'oops'}), response({status: 1, id: ''}),
         response({status: 0, errors: {name: ['invalid']}})]) {

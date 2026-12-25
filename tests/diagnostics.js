@@ -130,13 +130,14 @@ async function exercise(debug) {
                 errors.name ? 'conflict' : 'rejected', 'HTTP 400 rejected']),
     ]) {
         replies.push(response);
-        check((await api.register(device, secret, false)).kind === kind, 'registration failure');
+        check((await api.register(device, secret)).kind === kind, 'registration failure');
         expectLogs(`Device registration: ${diagnostic}`);
     }
     reply({status: 1, id: deviceID});
-    check((await api.register(device, secret, true)).device === deviceID, 'forced registration');
+    check((await api.register(device, secret)).device === deviceID, 'registration');
     const form = requests.at(-1).form;
-    check(form.force === '1' && form.secret === secret && form.name === device, 'registration parameters');
+    check(!('force' in form) && form.os === 'O' && form.secret === secret && form.name === device,
+        'registration parameters');
     expectLogs('Device registration: HTTP 200 ok');
 
     const post = () => api.httpRequest(url, {data: marker('form')}, null, url);

@@ -6,7 +6,7 @@ import Gtk from 'gi://Gtk';
 import GObject from 'gi://GObject';
 import {gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 import {PushoverAPI} from '../lib/api.js';
-import {SessionStore, activeRef, migrate} from '../lib/sessionStore.js';
+import {SessionStore, activeRef, migrate, validName} from '../lib/sessionStore.js';
 import {SignIn} from '../lib/signIn.js';
 
 function feedback(state) {
@@ -17,7 +17,7 @@ function feedback(state) {
         credentials: _('Sign-in failed. Check your email and password.'),
         incomplete: _('Enter your email and password.'),
         name: _('Use 1–25 letters (A–Z, a–z), digits, underscores or hyphens for the device name.'),
-        conflict: _('Name taken. Enter a different device name or take over the existing device.'),
+        conflict: _('Name taken. Enter a different device name or cancel.'),
         cancelled: _('Cancelled.'),
         switching: _('Notifications paused. Sign in to replace the current account.'),
         pauseFailed: _('Cannot pause notifications to change accounts. Check settings permissions and try again.'),
@@ -96,8 +96,6 @@ export default GObject.registerClass(
             this.submit = button(_('Submit'), () => this.controller.submit(this.code.text));
             this.rename = button(_('Use new name'), () =>
                 this.controller.resolveConflict(this.device.text));
-            this.takeover = button(_('Take over device'), () =>
-                this.controller.resolveConflict(this.device.text, true));
             this.device.connect('changed', () => this.syncConflict());
 
             const service = new Adw.PreferencesGroup({title: _('Service')});
@@ -144,9 +142,8 @@ export default GObject.registerClass(
         }
 
         syncConflict() {
-            const sameName = this.device.text === this.controller.attempt?.name;
-            this.takeover.sensitive = sameName;
-            this.rename.sensitive = !sameName;
+            this.rename.sensitive = validName(this.device.text) &&
+                this.device.text !== this.controller.attempt?.name;
         }
 
         syncSwitch() {
@@ -205,7 +202,7 @@ export default GObject.registerClass(
             this.device.visible = form || conflict || (active && this.usable && idle);
             this.device.sensitive = form || conflict;
             this.submit.visible = this.code.visible = challenge;
-            this.rename.visible = this.takeover.visible = conflict;
+            this.rename.visible = conflict;
             if (conflict)
                 this.syncConflict();
             this.cancel.visible = !!this.controller.attempt || (idle && !!this.switching);
@@ -214,6 +211,10 @@ export default GObject.registerClass(
             this.retry.visible = idle && (blocked || pending || (active && !!recovery));
             this.enabled.sensitive = idle && active && !!this.usable && !recovery && !blocked && !this.switching;
             this.syncSwitch();
+            if (conflict || state === 'name') {
+                this.device.grab_focus();
+                this.device.select_region(0, -1);
+            }
         }
 
         async signOut() {
