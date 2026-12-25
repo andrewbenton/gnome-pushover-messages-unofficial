@@ -1,4 +1,5 @@
-// GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$PWD/schemas" gjs -m tests/iconAppearance.js
+// make schemas
+// GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$PWD/build/payload/schemas" gjs -m tests/iconAppearance.js
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import {IconAppearance} from '../lib/iconAppearance.js';
