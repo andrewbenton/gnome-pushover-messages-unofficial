@@ -103,6 +103,7 @@ async function exercise(debug) {
             File: {new_for_path: () => ({query_exists: () => false, replace_contents: failTransport})},
         },
     };
+    globals.present = load('lib/sessionStore.js', 'present', globals);
     const API = load('lib/api.js', 'PushoverAPI', globals);
     const Poller = load('lib/poller.js', 'Poller', globals);
     const Extension = load('extension.js', 'PushoverExtension', globals);

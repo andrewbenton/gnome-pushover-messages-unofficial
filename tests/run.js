@@ -107,6 +107,41 @@ function noLeaks(f) {
 }
 
 async function authTests() {
+    const invalidPassword = fixture();
+    await invalidPassword.controller.start(email, 'pass\0word', 'GNOME');
+    check(invalidPassword.state === 'incomplete' && !invalidPassword.calls.length, 'no truncated login');
+    const otherLogin = response({status: 1, id: 'other', secret: 'new'});
+    for (const bad of [null, response(null), response('error'), {http: 200, body: '{'},
+        ...[null, 3, ' ', 'a\0b', '\ud800', '\udfff'].map(id => response({status: 1, id}))]) {
+        const switched = fixture(login, registered, otherLogin, bad, otherLogin,
+            response({status: 1, id: 'replacement'}), batch, ok);
+        await switched.start();
+        const ref = activeRef(switched.s);
+        const saved = switched.records.get(ref);
+        const change = () => switched.controller.start('other@example.org', password, 'GNOME');
+        await change();
+        check(switched.state !== 'ok' && !switched.s.get_boolean('connected') &&
+            activeRef(switched.s) === ref && switched.records.get(ref) === saved &&
+            switched.records.size === 1, 'failed change preserves previous session, paused');
+        await change();
+        await switched.shell();
+        const query = Soup.form_decode(switched.calls[6].url.split('?')[1]);
+        check(query.secret === 'new' && query.device_id === 'replacement' &&
+            switched.calls[7].url.endsWith('/replacement/update_highest_message.json') &&
+            switched.calls[7].form.secret === 'new', 'retry polls and acknowledges the new device');
+        switched.poller.stop();
+    }
+    for (const invalid of ['', ' ', 'a\0b', '\udfff']) {
+        const stale = fixture(login, registered, login, registered);
+        await stale.start();
+        const ref = activeRef(stale.s);
+        stale.records.set(ref, JSON.stringify({...JSON.parse(stale.records.get(ref)), device: invalid}));
+        await stale.shell();
+        check(stale.calls.length === 2, 'never poll an invalid saved device');
+        stale.poller.stop();
+        await stale.start();
+        check(stale.state === 'ok' && stale.calls.length === 4, 'replace invalid saved device');
+    }
     for (const name of ['', 'a'.repeat(26), ' GNOME', 'A\n', 'a.b', 'é', null]) {
         const invalid = fixture();
         await invalid.controller.start(email, password, name);
