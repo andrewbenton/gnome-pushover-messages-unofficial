@@ -208,6 +208,32 @@ async function exercise(debug) {
     await checkRetry([message, second]);
     await checkRetry([message, second], [third]);
 
+    const replayApi = new API(settings);
+    extension._api = replayApi;
+    expectLogs('Loaded Soup version: 3.6');
+    notifications.length = 0;
+    const start = requests.length;
+    login();
+    reply({messages: [message, second, null]});
+    await extension._poll();
+    check(notifications.length === 0 && requests.length === start + 2 &&
+        replayApi.pendingMessageIDs.size === 0 && replayApi.lastID === null &&
+        replayApi.lastDeletedID === null, 'aborted batch leaves delivery state unchanged');
+    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: invalid response',
+        'Poll returned no result');
+
+    login();
+    reply({messages: [message, second]});
+    reply({status: 1});
+    await extension._poll();
+    check(JSON.stringify(notifications) === JSON.stringify([message, second].map(msg =>
+        [msg.title, msg.message, msg.icon])), 'valid replay delivers both notifications exactly once');
+    check(requests.length === start + 5 && requests.at(-1).url === update.url &&
+        requests.at(-1).form.message === second.id_str && replayApi.lastDeletedID === second.id_str,
+        'valid replay confirms the highest ID');
+    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: received',
+        'Message retrieval: received', 'Highest message update: HTTP 200');
+
     const post = () => api.httpRequest(url, 'POST', {data: marker('form')},
         {Authorization: marker('header')}, url);
     reply({errors: privateValues}, 403);
