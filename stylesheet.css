@@ -1,14 +1,9 @@
-.cdt-text { font-size: 1.2em; }
-
-.gnome-pushover-messages-extension-icon-dark {    
-    background-image: url("https://iwont.cyou/svg/logo-bar-dark-symbolic.svg");
-    background-size: 20px;
-    height: 20px;
-    width: 20px;
-}
-.gnome-pushover-messages-extension-icon-light {    
-    background-image: url("https://iwont.cyou/svg/logo-bar-symbolic.svg");    
-    background-size: 20px;
-    height: 20px;
-    width: 20px;
-}
+/*
+ * Stylesheet for the Pushover Messages extension.
+ *
+ * The former .gnome-pushover-messages-extension-icon-{dark,light} rules
+ * pulled indicator artwork from remote URLs (https://iwont.cyou/...). They
+ * were removed: the panel indicator sets a local Gio.FileIcon gicon from the
+ * extension's own img/ directory, so no CSS background-image is needed and
+ * no remote fetch is required to render the indicator.
+ */

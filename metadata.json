@@ -1,14 +1,17 @@
-{  
+{
   "description": "Displays Pushover Notifications within GNOME and within your tray. Privacy respecting unofficial client.",
   "gettext-domain": "gnome-pushover-messages-unofficial",
   "name": "Pushover Message Notifications",
+  "settings-schema": "org.gnome.shell.extensions.pushover",
   "shell-version": [
-    "40",
-    "41",
-    "42",
-    "43"
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
   ],
   "url": "https://github.com/cwittenberg/gnome-pushover-messages-unofficial",
   "uuid": "gnome-pushover-messages-unofficial@iwont.cyou",
-  "version": 6
+  "version": 7
 }

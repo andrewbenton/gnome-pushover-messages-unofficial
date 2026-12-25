@@ -1,6 +1,10 @@
 # Pushover Messages GNOME extension (unofficial)
 This extension is a privacy respecting Pushover notification client for GNOME.
 
+Requires GNOME Shell 46 or newer (46–51 supported). Older GNOME Shell versions
+(40–45) are no longer supported: they cannot load the modern extension format
+this release uses.
+
 GNOME notifications:
 
 ![image](https://user-images.githubusercontent.com/4825211/193239910-3fab4768-9640-4831-9790-fce06d29ba52.png)

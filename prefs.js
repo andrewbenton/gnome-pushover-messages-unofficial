@@ -21,42 +21,27 @@
  *
  */
 
-const {
-  Adw,
-  Gtk,
-  Gdk,
-  Gio
-} = imports.gi;
+import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
-const ExtensionUtils = imports.misc.extensionUtils;
-const Me = ExtensionUtils.getCurrentExtension();
-const poConfigSchema = 'org.gnome.shell.extensions.pushover';
+import GeneralPage from './preferences/generalPage.js';
+import AboutPage from './preferences/aboutPage.js';
 
-// Import preferences pages
-function init() {
-  ExtensionUtils.initTranslations(Me.metadata['gettext-domain']);
-}
+export default class PushoverPreferences extends ExtensionPreferences {
+    fillPreferencesWindow(window) {
+        const generalPage = new GeneralPage(this, window);
+        const aboutPage = new AboutPage(this);
 
-function fillPreferencesWindow(window) {
-  let iconTheme = Gtk.IconTheme.get_for_display(Gdk.Display.get_default());
+        const prefsWidth = 600;
+        const prefsHeight = 700;
 
-  const GeneralPrefs = Me.imports.preferences.generalPage;
-  const AboutPrefs = Me.imports.preferences.aboutPage;
+        window.set_default_size(prefsWidth, prefsHeight);
+        window.set_search_enabled(true);
 
-  const settings = ExtensionUtils.getSettings(poConfigSchema);
-  const generalPage = new GeneralPrefs.GeneralPage(settings, window);
-  const aboutPage = new AboutPrefs.AboutPage();
+        window.add(generalPage);
+        window.add(aboutPage);
 
-  let prefsWidth = 600;
-  let prefsHeight = 700;
-
-  window.set_default_size(prefsWidth, prefsHeight);
-  window.set_search_enabled(true);
-
-  window.add(generalPage);
-  window.add(aboutPage);
-
-  window.connect('close-request', () => {
-      window.destroy();
-  });
+        window.connect('close-request', () => {
+            window.destroy();
+        });
+    }
 }
