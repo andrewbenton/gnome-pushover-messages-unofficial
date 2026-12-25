@@ -164,6 +164,36 @@ async function exercise(debug) {
     check(JSON.stringify(notifications) === JSON.stringify([[message.title, message.message, message.icon]]),
         'original notification delivered once');
 
+    const retryApi = new API(settings);
+    extension._api = retryApi;
+    expectLogs('Loaded Soup version: 3.6');
+    notifications.length = 0;
+    const retryStart = requests.length;
+    const updates = () => requests.slice(retryStart).filter(req => req.url === update.url);
+    login();
+    reply({messages: [message]});
+    replies.push({throws: 'send'});
+    await extension._poll();
+    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: received',
+        'Highest message update: transport failure');
+    check(notifications.length === 1 && retryApi.lastID === message.id_str &&
+        retryApi.lastDeletedID === null && updates().length === 1, 'failed update remains pending');
+
+    login();
+    reply({messages: [message]});
+    reply({status: 1});
+    await extension._poll();
+    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: duplicate',
+        'Highest message update: HTTP 200');
+    check(updates().length === 2 && updates()[1].form.message === message.id_str &&
+        retryApi.lastDeletedID === message.id_str, 'successful retry checkpoints the message');
+
+    login();
+    reply({messages: [message]});
+    await extension._poll();
+    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: duplicate');
+    check(updates().length === 2 && notifications.length === 1, 'no repeat update or notification');
+
     const post = () => api.httpRequest(url, 'POST', {data: marker('form')},
         {Authorization: marker('header')}, url);
     reply({errors: privateValues}, 403);
