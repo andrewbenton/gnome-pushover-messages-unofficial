@@ -136,9 +136,8 @@ export default class PushoverExtension extends Extension {
                 try {
                     newFile.replace_contents(GLib.Bytes.new(bytes.get_data()), null, false,
                         Gio.FileCreateFlags.REPLACE_DESTINATION, null);
-                } catch (e) {
-                    this.log('Error in cached icon');
-                    this.log(String(e));
+                } catch {
+                    this.log('Icon cache write failed');
                 }
             }
         }
@@ -204,9 +203,8 @@ export default class PushoverExtension extends Extension {
         let msgs = null;
         try {
             msgs = this._api.poll();
-        } catch (e) {
-            this.log('Error occured while polling the Pushover API');
-            this.log(String(e));
+        } catch {
+            this.log('API poll failed');
             return;
         }
 
@@ -216,7 +214,7 @@ export default class PushoverExtension extends Extension {
                 this.notify(msg.title, msg.message, msg.icon);
             });
         } else {
-            this.log('Poll failed, login failed?');
+            this.log('Poll returned no result');
         }
     }
 
@@ -224,9 +222,8 @@ export default class PushoverExtension extends Extension {
     _schedulePoll() {
         this._sourceLoopID = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, POLL_TIMEOUT, () => {
             // reinvoke itself once the current poll has settled
-            this._poll().catch(e => {
-                this.log('Error occured in Timer');
-                this.log(String(e));
+            this._poll().catch(() => {
+                this.log('Scheduled poll failed');
             }).finally(() => {
                 this._schedulePoll();
             });

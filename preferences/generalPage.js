@@ -293,12 +293,20 @@ const GeneralPage = GObject.registerClass(
                     poAPI.settings.set_boolean('connected', isConnected);
                     connectedSwitch.set_active(true);
                 } else {
+                    const name = deviceID?.name;
+                    const detail = Array.isArray(name) && name.every(item => typeof item === 'string')
+                        ? name.join(', ') : name;
+                    if (typeof detail !== 'string' || !detail.trim()) {
+                        wnd.add_toast(new Adw.Toast({title: _('Failed to register device.')}));
+                        return false;
+                    }
+
                     const _toast = new Adw.Toast({
-                        title: _("Failed to add Device Name '" + newDeviceName + "':\n" + deviceID.name),
+                        title: _("Failed to add Device Name '" + newDeviceName + "':\n" + detail),
                     });
                     wnd.add_toast(_toast);
 
-                    if (deviceID.name.toString().indexOf('already been taken') > -1) {
+                    if (detail.includes('already been taken')) {
                         // device seems to already exist, ask user if he wants to overwrite.                    
 
                         const dialog = new Gtk.MessageDialog({
