@@ -280,6 +280,59 @@ async function storageTests() {
         deniedQueue.calls.length === 3, 'Unlock / Retry never resumes retired session');
     deniedQueue.poller.stop();
 
+    // Load a distinct module so Preferences and Shell cannot share JS guards.
+    const dir = GLib.dir_make_tmp('pushover-store-XXXXXX');
+    const copy = `${dir}/sessionStore.js`;
+    let IndependentStore;
+    try {
+        const source = Gio.File.new_for_uri(import.meta.url).get_parent()
+            .resolve_relative_path('../lib/sessionStore.js');
+        GLib.file_set_contents(copy, GLib.file_get_contents(source.get_path())[1]);
+        IndependentStore = (await import(GLib.filename_to_uri(copy, null))).SessionStore;
+    } finally {
+        GLib.unlink(copy);
+        GLib.rmdir(dir);
+    }
+    check(IndependentStore !== SessionStore, 'independent cleanup module');
+
+    const concurrent = fixture(login, registered);
+    const cleaner = new IndependentStore(settings(), concurrent.backend);
+    let verify, remove;
+    const verification = new Promise(resolve => verify = resolve);
+    const deletion = new Promise(resolve => remove = resolve);
+    const removing = [];
+    concurrent.backend.read = async ref => {
+        const text = concurrent.records.get(ref);
+        await verification;
+        return text ?? null;
+    };
+    concurrent.backend.remove = async ref => {
+        removing.push(ref);
+        await deletion;
+        concurrent.records.delete(ref);
+    };
+    const publishing = concurrent.start();
+    await tick();
+    const [reserved] = concurrent.s.get_strv('pending-deletions');
+    check(concurrent.records.has(reserved), 'verification paused after creation');
+    cleaner.retire('retired');
+    concurrent.records.set('retired', '{}');
+    const cleaning = cleaner.cleanup();
+    await tick();
+    check(removing.length === 1, 'cleanup started deletion before verification resumed');
+    verify();
+    await publishing;
+    check(concurrent.state === 'ok' && activeRef(concurrent.s) === reserved,
+        'publish while cleanup has a delayed deletion');
+    remove();
+    await cleaning;
+    const restartedStore = new IndependentStore(settings(), concurrent.backend);
+    const loaded = await restartedStore.load();
+    check(loaded.kind === 'ok' && loaded.ref === reserved && loaded.record.device === device &&
+        concurrent.s.get_boolean('connected'), 'published session survives cleanup and restart');
+    check(removing.length === 1 && removing[0] === 'retired' && concurrent.records.size === 1 &&
+        !concurrent.s.get_strv('pending-deletions').length, 'only retired record removed');
+
     for (const scenario of ['concurrent', 'consumed', 'delete denied']) {
         const delayed = fixture(login, registered);
         let release;
@@ -293,10 +346,10 @@ async function storageTests() {
         const [ref] = delayed.s.get_strv('pending-deletions');
         check(!!ref && !delayed.records.size, 'candidate reserved before delayed creation');
         delayed.controller.cancel();
-        const other = new SessionStore(settings(), delayed.backend);
+        const other = new IndependentStore(settings(), delayed.backend);
         check(!await other.cleanup() && delayed.s.get_strv('pending-deletions').includes(ref),
             'concurrent cleanup defers in-flight creation');
-        // A separate process does not share the in-memory creation guard.
+        // Simulate an external queue edit during creation.
         if (scenario !== 'concurrent')
             check(other.forget(ref), 'simulate reservation consumed in another process');
         delayed.backend.failDelete = scenario === 'delete denied';
