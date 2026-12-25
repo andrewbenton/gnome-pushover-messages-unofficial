@@ -52,7 +52,10 @@ const Indicator = GObject.registerClass(
             });
             this.add_child(logoIcon);
 
-            this.connect('button-press-event', this._onButtonClicked);
+            // gjs does not auto-bind `this` for connected method references
+            // (the handler would see this=null), so bind explicitly — the
+            // same pattern gnome-shell's own panelMenu.js uses.
+            this.connect('button-press-event', this._onButtonClicked.bind(this));
 
             const settingsItem = new PopupMenu.PopupMenuItem(_('Settings'));
             settingsItem.connect('activate', () => {
