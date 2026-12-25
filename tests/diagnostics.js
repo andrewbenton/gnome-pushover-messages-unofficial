@@ -15,7 +15,10 @@ const message = {
     id_str: '9876543210123456789', title: marker('title'), message: marker('body'),
     icon: marker('icon'), receipt: marker('receipt'), priority: marker('priority'), acked: marker('acked'),
 };
+const second = {...message, id_str: '9876543210123456790', title: marker('second')};
+const third = {...message, id_str: '9876543210123456791', title: marker('third')};
 const privateValues = [email, password, secret, user, device, deviceID, url, ...Object.values(message),
+    second.id_str, second.title, third.id_str, third.title,
     ...['path', 'query', 'form', 'header', 'server', 'stack', 'malformed'].map(marker)];
 const forbidden = privateValues.flatMap(value => [value, encodeURIComponent(value)]);
 
@@ -164,35 +167,46 @@ async function exercise(debug) {
     check(JSON.stringify(notifications) === JSON.stringify([[message.title, message.message, message.icon]]),
         'original notification delivered once');
 
-    const retryApi = new API(settings);
-    extension._api = retryApi;
-    expectLogs('Loaded Soup version: 3.6');
-    notifications.length = 0;
-    const retryStart = requests.length;
-    const updates = () => requests.slice(retryStart).filter(req => req.url === update.url);
-    login();
-    reply({messages: [message]});
-    replies.push({throws: 'send'});
-    await extension._poll();
-    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: received',
-        'Highest message update: transport failure');
-    check(notifications.length === 1 && retryApi.lastID === message.id_str &&
-        retryApi.lastDeletedID === null && updates().length === 1, 'failed update remains pending');
+    async function checkRetry(batch, appended = []) {
+        const retryApi = new API(settings);
+        extension._api = retryApi;
+        expectLogs('Loaded Soup version: 3.6');
+        notifications.length = 0;
+        const retryStart = requests.length;
+        const updates = () => requests.slice(retryStart).filter(req => req.url === update.url);
+        const delivered = messages => JSON.stringify(notifications) ===
+            JSON.stringify(messages.map(msg => [msg.title, msg.message, msg.icon]));
+        login();
+        reply({messages: batch});
+        replies.push({throws: 'send'});
+        await extension._poll();
+        expectLogs(...loggedIn, 'Message retrieval: HTTP 200', ...batch.map(() => 'Message retrieval: received'),
+            'Highest message update: transport failure');
+        check(delivered(batch) && retryApi.lastID === batch.at(-1).id_str &&
+            retryApi.lastDeletedID === null && updates().length === 1 &&
+            updates()[0].form.message === batch.at(-1).id_str, 'failed update remains pending');
 
-    login();
-    reply({messages: [message]});
-    reply({status: 1});
-    await extension._poll();
-    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: duplicate',
-        'Highest message update: HTTP 200');
-    check(updates().length === 2 && updates()[1].form.message === message.id_str &&
-        retryApi.lastDeletedID === message.id_str, 'successful retry checkpoints the message');
+        const replay = [...batch, ...appended];
+        const highest = replay.at(-1);
+        login();
+        reply({messages: replay});
+        reply({status: '1'});
+        await extension._poll();
+        check(delivered(replay), 'retry delivers only appended messages');
+        expectLogs(...loggedIn, 'Message retrieval: HTTP 200', ...batch.map(() => 'Message retrieval: duplicate'),
+            ...appended.map(() => 'Message retrieval: received'), 'Highest message update: HTTP 200');
+        check(updates().length === 2 && updates()[1].form.message === highest.id_str &&
+            retryApi.lastDeletedID === highest.id_str, 'successful retry checkpoints the highest message');
 
-    login();
-    reply({messages: [message]});
-    await extension._poll();
-    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: duplicate');
-    check(updates().length === 2 && notifications.length === 1, 'no repeat update or notification');
+        login();
+        reply({messages: [highest]});
+        await extension._poll();
+        expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: duplicate');
+        check(updates().length === 2 && delivered(replay), 'no repeat update or notification');
+    }
+    await checkRetry([message]);
+    await checkRetry([message, second]);
+    await checkRetry([message, second], [third]);
 
     const post = () => api.httpRequest(url, 'POST', {data: marker('form')},
         {Authorization: marker('header')}, url);
