@@ -286,6 +286,17 @@ async function storageTests() {
 }
 
 async function pollTests() {
+    const descending = response({status: 1, messages: ['9007199254740993', '9007199254740992', '99']
+        .map(id_str => ({id_str, message: 'test'}))});
+    const unordered = fixture(login, registered, descending, ok, descending);
+    await unordered.start();
+    await unordered.shell();
+    check(unordered.calls[3].form.message === '9007199254740993' &&
+        unordered.poller.run.lastDeletedID === '9007199254740993', 'first update uses exact maximum');
+    await unordered.advance(7);
+    check(unordered.calls.length === 5 && unordered.notices.length === 3, 'no repeated update or delivery');
+    unordered.poller.stop();
+
     const f = fixture(login, registered, batch, null, batch, ok, empty, empty, empty);
     await f.start();
     await f.shell();
