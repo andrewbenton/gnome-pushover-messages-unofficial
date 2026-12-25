@@ -31,14 +31,14 @@ import {PushoverAPI} from '../lib/api.js';
 
 const GeneralPage = GObject.registerClass(
     class PushoverMessages_GeneralPage extends Adw.PreferencesPage {
-        _init(extension, wnd) {
+        _init(settings, wnd, appearance) {
             super._init({
                 title: _('Settings'),
                 icon_name: 'preferences-system-symbolic',
                 name: 'GeneralPage',
             });
 
-            this._settings = extension.getSettings();
+            this._settings = settings;
 
             const _pushoverAPI = new PushoverAPI(this._settings);
 
@@ -185,19 +185,19 @@ const GeneralPage = GObject.registerClass(
                 visible: true,
             });
 
-            const isDarkmode = _pushoverAPI.settings.get_boolean('darkmode');
-            const darkmodeSwitch = new Gtk.Switch({
-                valign: Gtk.Align.CENTER,
-                active: isDarkmode,
+            const modes = ['system', 'light', 'dark'];
+            const appearanceRow = new Adw.ComboRow({
+                title: _('Icon appearance'),
+                model: Gtk.StringList.new([_('System'), _('Light'), _('Dark')]),
+                selected: modes.indexOf(appearance.mode),
             });
-            const darkmodeRow = new Adw.ActionRow({
-                title: _('Dark mode'),
-                subtitle: _('Show dark icons (requires extension to be restarted)'),
-                activatable_widget: darkmodeSwitch,
-            });
-            darkmodeRow.add_suffix(darkmodeSwitch);
-            darkmodeSwitch.connect('notify::active', widget => {
-                _pushoverAPI.settings.set_boolean('darkmode', widget.get_active());
+            appearance.onModeChanged = mode => {
+                appearanceRow.selected = modes.indexOf(mode);
+            };
+            appearanceRow.connect('notify::selected', row => {
+                const mode = modes[row.selected];
+                if (mode && mode !== appearance.mode && !settings.set_string('icon-appearance', mode))
+                    row.selected = modes.indexOf(appearance.mode);
             });
 
             const isDebug = _pushoverAPI.settings.get_boolean('debug');
@@ -215,7 +215,7 @@ const GeneralPage = GObject.registerClass(
                 _pushoverAPI.settings.set_boolean('debug', widget.get_active());
             });
 
-            behaviorGroup.add(darkmodeRow);
+            behaviorGroup.add(appearanceRow);
             behaviorGroup.add(debugRow);
 
             this.add(serviceGroup);

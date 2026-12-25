@@ -25,13 +25,16 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 
 import GeneralPage from './preferences/generalPage.js';
 import AboutPage from './preferences/aboutPage.js';
+import {IconAppearance} from './lib/iconAppearance.js';
 
 export default class PushoverPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
-        const generalPage = new GeneralPage(this, window);
-        const aboutPage = new AboutPage(this);
+        const settings = this.getSettings();
+        const appearance = new IconAppearance(settings, this.path);
+        const generalPage = new GeneralPage(settings, window, appearance);
+        const aboutPage = new AboutPage(this, appearance);
 
-        const prefsWidth = 600;
+        const prefsWidth = 700;
         const prefsHeight = 700;
 
         window.set_default_size(prefsWidth, prefsHeight);
@@ -41,7 +44,9 @@ export default class PushoverPreferences extends ExtensionPreferences {
         window.add(aboutPage);
 
         window.connect('close-request', () => {
-            window.destroy();
+            appearance.destroy();
+            return false;
         });
+        window.connect('destroy', () => appearance.destroy());
     }
 }

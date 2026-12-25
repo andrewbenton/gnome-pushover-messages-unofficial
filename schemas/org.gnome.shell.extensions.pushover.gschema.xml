@@ -12,8 +12,25 @@
 
     <key type="b" name="darkmode">
       <default>true</default>
-      <summary>Dark mode</summary>
-      <description>Dark mode</description>
+      <summary>Legacy dark mode</summary>
+      <description>Only explicit user values are migrated to icon appearance.</description>
+    </key>
+
+    <key type="s" name="icon-appearance">
+      <choices>
+        <choice value="system"/>
+        <choice value="light"/>
+        <choice value="dark"/>
+      </choices>
+      <default>'system'</default>
+      <summary>Icon appearance</summary>
+      <description>Follow the desktop color scheme or always use light or dark icons.</description>
+    </key>
+
+    <key type="b" name="icon-appearance-migrated">
+      <default>false</default>
+      <summary>Icon appearance migration completed</summary>
+      <description>Prevent restoring a legacy override after resetting icon appearance.</description>
     </key>
 
     <key type="b" name="debug">

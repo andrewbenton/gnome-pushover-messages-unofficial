@@ -22,6 +22,7 @@
  */
 
 import Adw from 'gi://Adw';
+import Gdk from 'gi://Gdk';
 import Gtk from 'gi://Gtk';
 import GObject from 'gi://GObject';
 
@@ -30,7 +31,7 @@ import {gettext as _} from 'resource:///org/gnome/Shell/Extensions/js/extensions
 
 const AboutPage = GObject.registerClass(
     class PushoverMessages_AboutPage extends Adw.PreferencesPage {
-        _init(extension) {
+        _init(extension, appearance) {
             super._init({
                 title: _('About'),
                 icon_name: 'help-about-symbolic',
@@ -50,7 +51,11 @@ const AboutPage = GObject.registerClass(
                 margin_bottom: 5,
                 pixel_size: 100,
             });
-            logoImage.set_from_file(extension.path + '/img/logo-bar-dark-symbolic.svg');
+            // Preserve the artwork's colors despite the -symbolic.svg filenames.
+            appearance.onLogoChanged = () => {
+                logoImage.set_from_paintable(Gdk.Texture.new_from_filename(appearance.getLogo()));
+            };
+            appearance.onLogoChanged();
 
             const extensionLabel = new Gtk.Label({
                 label: '<span size="larger"><b>GNOME Pushover Messages</b></span>\n                    (unofficial client)',

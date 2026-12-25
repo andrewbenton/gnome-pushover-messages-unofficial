@@ -34,6 +34,7 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {PushoverAPI} from './lib/api.js';
+import {IconAppearance} from './lib/iconAppearance.js';
 
 // Be friendly, refresh every 7 secs
 const POLL_TIMEOUT = 7;
@@ -45,12 +46,8 @@ const Indicator = GObject.registerClass(
 
             this._extension = extension;
 
-            const file = Gio.File.new_for_path(extension.getLogo(true));
-
-            const logoIcon = new St.Icon({
-                gicon: new Gio.FileIcon({file}),
-            });
-            this.add_child(logoIcon);
+            this.logoIcon = new St.Icon({gicon: extension.getLogoIcon()});
+            this.add_child(this.logoIcon);
 
             // gjs does not auto-bind `this` for connected method references
             // (the handler would see this=null), so bind explicitly — the
@@ -80,6 +77,7 @@ export default class PushoverExtension extends Extension {
         this._indicator = null;
         this._sourceLoopID = null;
         this._source = null;
+        this._fallbackHandlers = new Map();
         this._previousEnablementStatus = false;
     }
 
@@ -88,11 +86,30 @@ export default class PushoverExtension extends Extension {
             console.log('===gnome-pushover-messages-unofficial===>' + s);
     }
 
-    // Path of the extension's logo, optionally as PNG.
-    // Dark variant is used when the darkmode setting is enabled.
-    getLogo(asPNG = false, file = 'logo-bar') {
-        const darkmode = this._settings?.get_boolean('darkmode') ?? true;
-        return this.path + '/img/' + file + (darkmode ? '-dark' : '') + (asPNG ? '.png' : '-symbolic.svg');
+    getLogo(asPNG = false) {
+        return this._appearance.getLogo(asPNG);
+    }
+
+    getLogoIcon() {
+        return new Gio.FileIcon({file: Gio.File.new_for_path(this.getLogo(true))});
+    }
+
+    _refreshIcons() {
+        const icon = this.getLogoIcon();
+        this._indicator.logoIcon.gicon = icon;
+        if (this._source)
+            this._source.icon = icon;
+        for (const notification of this._fallbackHandlers.keys())
+            notification.gicon = icon;
+    }
+
+    _clearSource() {
+        this._source?.disconnect(this._sourceDestroyId);
+        this._source = null;
+        this._sourceDestroyId = 0;
+        for (const [notification, id] of this._fallbackHandlers)
+            notification.disconnect(id);
+        this._fallbackHandlers.clear();
     }
 
     // Download application specific icons from Pushover and cache locally
@@ -135,31 +152,19 @@ export default class PushoverExtension extends Extension {
     // NORMAL urgency keeps the notification in the tray/history, matching the
     // non-transient behavior of previous releases.
     notify(title, msg, iconName = null) {
-        let file = null;
-        if (iconName == null) {
-            // use default extension's logo if no Pushover icon specified
-            const logoFile = this.getLogo(true);
-            this.log(logoFile);
-            file = Gio.File.new_for_path(logoFile);
-        } else {
-            const cachedIcon = this.getCachedIcon(iconName);
-            file = Gio.File.new_for_path(cachedIcon);
-        }
-
-        const gicon = new Gio.FileIcon({file});
-
         if (!this._source) {
             this._source = new MessageTray.Source({
                 title: 'Pushover',
-                icon: gicon,
+                icon: this.getLogoIcon(),
             });
-            this._source.connect('destroy', () => {
-                this._source = null;
-            });
+            this._sourceDestroyId = this._source.connect('destroy', () => this._clearSource());
             // ensure notification is added to GNOME message tray
             Main.messageTray.add(this._source);
         }
 
+        const fallback = iconName == null;
+        const gicon = fallback ? this._source.icon
+            : new Gio.FileIcon({file: Gio.File.new_for_path(this.getCachedIcon(iconName))});
         const notification = new MessageTray.Notification({
             source: this._source,
             title,
@@ -168,6 +173,13 @@ export default class PushoverExtension extends Extension {
             urgency: MessageTray.Urgency.NORMAL,
         });
 
+        if (fallback) {
+            const id = notification.connect('destroy', () => {
+                notification.disconnect(id);
+                this._fallbackHandlers.delete(notification);
+            });
+            this._fallbackHandlers.set(notification, id);
+        }
         this._source.addNotification(notification);
     }
 
@@ -226,10 +238,12 @@ export default class PushoverExtension extends Extension {
     enable() {
         // Retrieve settings from schema
         this._settings = this.getSettings();
+        this._appearance = new IconAppearance(this._settings, this.path);
 
         this._api = new PushoverAPI(this._settings);
 
         this._indicator = new Indicator(this);
+        this._appearance.onLogoChanged = () => this._refreshIcons();
         Main.panel.addToStatusArea(this.uuid, this._indicator);
 
         this.log('Started');
@@ -239,6 +253,9 @@ export default class PushoverExtension extends Extension {
     }
 
     disable() {
+        this._appearance?.destroy();
+        this._appearance = null;
+        this._clearSource();
         if (this._indicator) {
             this._indicator.destroy();
             this._indicator = null;
@@ -253,8 +270,7 @@ export default class PushoverExtension extends Extension {
             this._sourceLoopID = null;
         }
 
-        this._source = null;
-
         this.log('Stopped');
+        this._settings = null;
     }
 }
