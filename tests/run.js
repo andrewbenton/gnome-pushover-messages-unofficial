@@ -318,7 +318,16 @@ async function pollTests() {
     f.poller.stop();
     noLeaks(f);
 
-    for (const failure of [denied, disabled, response({status: 0})]) {
+    const rejection = errors => response({status: 0, errors}, 400);
+    for (const [failure, recovery] of [
+        [denied, 'expired'],
+        [disabled, 'device'],
+        [response({status: 0}), 'rejected'],
+        [rejection(['Too many sessions']), 'rejected'],
+        [rejection({secret: ['temporarily unavailable']}), 'rejected'],
+        [rejection(['Invalid session secret']), 'expired'],
+        [rejection({secret: ['is invalid']}), 'expired'],
+    ]) {
         for (const update of [true, false]) {
             const p = fixture(login, registered, ...(update ? [batch] : []), failure);
             await p.start();
@@ -326,7 +335,10 @@ async function pollTests() {
             const count = p.calls.length;
             check(!p.timers.length && !p.s.get_boolean('connected') &&
                 p.notices.length === (update ? 3 : 1), 'permanent stop with one warning');
-            check(!!activeRef(p.s) === (failure !== denied), 'only discard on session rejection');
+            check(p.s.get_string('recovery') === recovery, `expected ${recovery} recovery`);
+            check(recovery === 'expired'
+                ? !activeRef(p.s) && p.records.size === 0
+                : p.records.has(activeRef(p.s)), 'only discard on session rejection');
             p.poller.stop();
             await p.shell();
             check(p.calls.length === count && !p.timers.length, 'stopped across restart');
