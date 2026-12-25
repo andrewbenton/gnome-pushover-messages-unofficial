@@ -92,11 +92,13 @@ ls "$stage"
 From the repository root:
 
 ```sh
-glib-compile-schemas --strict --dry-run schemas
+make schemas
+node tests/diagnostics.js
 tmp=$(mktemp -d)
 glib-compile-schemas --strict --targetdir="$tmp" schemas
-cmp "$tmp/gschemas.compiled" schemas/gschemas.compiled
-GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$PWD/schemas" gjs -m tests/run.js
+cmp "$tmp/gschemas.compiled" build/payload/schemas/gschemas.compiled
+GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$PWD/build/payload/schemas" gjs -m tests/run.js
+GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$PWD/build/payload/schemas" gjs -m tests/iconAppearance.js
 ```
 
 Tests use synthetic credentials, an in-memory store, simulated HTTP responses

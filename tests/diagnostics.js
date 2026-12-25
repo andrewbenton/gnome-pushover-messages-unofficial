@@ -2,7 +2,6 @@
 const {readFileSync} = require('node:fs');
 const {runInNewContext} = require('node:vm');
 
-const prefix = '===gnome-pushover-messages-unofficial===>';
 const marker = key => `private/${key}+&`;
 const email = marker('email') + '@example.invalid';
 const password = marker('password');
@@ -57,294 +56,165 @@ async function exercise(debug) {
             check(channel === 'console.log' && args.length === 1 && typeof args[0] === 'string',
                 'unexpected channel or arguments');
             check(!forbidden.some(value => args[0].includes(value)), 'private diagnostic');
-            const text = expected[i];
-            const bare = text === 'Success!' || text === 'Incomplete login attempt';
-            check(args[0] === (bare ? text : prefix + text), `expected ${text}`);
+            check(args[0] === expected[i], `expected ${expected[i]}`);
         }
         records.length = 0;
     }
 
-    const values = {email, password, deviceid: deviceID, devicename: 'old', connected: true, debug};
     const settings = {
-        get_boolean: key => values[key], get_string: key => values[key],
-        set_boolean: (key, value) => values[key] = value,
-        set_string: (key, value) => values[key] = value,
+        get_boolean: key => key === 'debug' ? debug : key === 'connected',
+        get_string: () => '',
     };
     const requests = [];
     const replies = [];
-    const reply = (data, status = 200) => replies.push({body: JSON.stringify(data), status});
-    const login = () => reply({secret, id: user});
-    function request(type, url, form) {
-        const headers = {};
-        return {type, url, form, headers, request_headers: {append: (key, value) => headers[key] = value}};
-    }
+    const reply = (data, http = 200) => replies.push({body: JSON.stringify(data), http});
+    const request = (type, url, form) => ({type, url, form, add_flags() {}});
     const Soup = {
-        MAJOR_VERSION: 3, MINOR_VERSION: 6, Status: {OK: 200},
+        Status: {OK: 200}, MessageFlags: {},
         Message: {new: request, new_from_encoded_form: request},
         form_encode_hash: form => form,
         Session: class {
-            send_and_read(req) {
+            send_and_read_async(req, priority, cancel, callback) {
                 requests.push(req);
-                const {status, body, throws} = replies.shift();
-                if (throws === 'send')
+                const result = replies.shift();
+                if (result.throws === 'send')
                     failTransport();
-                req.status_code = status;
+                req.status_code = result.http;
+                callback(this, result);
+            }
+            send_and_read_finish({body, throws}) {
                 return {get_data: throws === 'read' ? failTransport : () => new TextEncoder().encode(body)};
+            }
+            send_and_read(req) {
+                req.status_code = 200;
+                return {get_data: () => []};
             }
         },
     };
-    const timers = [];
-    let dialog;
     const globals = {
-        Soup, TextDecoder, _: text => text,
+        Soup, TextDecoder, activeRef: () => 'ref',
         console: new Proxy({}, {get: (_, key) => capture(`console.${key}`)}),
         log: capture('log'), logError: capture('logError'), print: capture('print'), printerr: capture('printerr'),
-        GObject: {
-            registerClass: cls => cls,
-            Object: class {
-                constructor(...args) { this._init(...args); }
-                _init() {}
-            },
-        },
+        GObject: {registerClass: cls => cls},
         Extension: class {}, PanelMenu: {Button: class {}},
-        GLib: {
-            Bytes: {new: data => data}, SOURCE_REMOVE: false,
-            timeout_add_seconds: (_, seconds, callback) => timers.push(callback),
-        },
+        GLib: {Bytes: {new: data => data}},
         Gio: {
             FileCreateFlags: {},
             File: {new_for_path: () => ({query_exists: () => false, replace_contents: failTransport})},
         },
-        Adw: {
-            PreferencesPage: class {},
-            Toast: class { constructor({title}) { this.title = title; } },
-        },
-        Gtk: {
-            ButtonsType: {}, ResponseType: {OK: 1},
-            MessageDialog: class {
-                add_button() {}
-                connect(_, callback) { this.respond = callback; }
-                show() { dialog = this; }
-                hide() {}
-            },
-        },
     };
     const API = load('lib/api.js', 'PushoverAPI', globals);
+    const Poller = load('lib/poller.js', 'Poller', globals);
     const Extension = load('extension.js', 'PushoverExtension', globals);
-    const Page = load('preferences/generalPage.js', 'GeneralPage', globals);
     const api = new API(settings);
     const extension = new Extension({});
-    extension._api = api;
     extension._settings = settings;
-    extension._previousEnablementStatus = true;
-    const notifications = [];
-    extension.notify = (...args) => notifications.push(args);
-    expectLogs('Loaded Soup version: 3.6');
+    extension.path = marker('path');
+    check(extension.getCachedIcon(message.icon).endsWith(`${message.icon}.png`), 'icon path');
+    expectLogs('===gnome-pushover-messages-unofficial===>Icon cache write failed');
 
-    const loggedIn = ['Login: HTTP 200', 'Login: succeeded'];
     reply({errors: [email, password]}, 401);
-    await extension._poll();
-    expectLogs('Login: HTTP failure 401', 'Login: failed', 'Poll returned no result');
+    check((await api.login(email, password)).kind === 'credentials', 'failed login');
+    expectLogs('Login: HTTP 401 rejected');
     check(requests[0].form.email === email && requests[0].form.password === password, 'login form');
+    reply({status: 1, secret, id: user});
+    const candidate = await api.login(email, password, marker('code'));
+    check(candidate.secret === secret && candidate.user === user, 'login credentials');
+    expectLogs('Login: HTTP 200 ok');
 
-    login();
-    reply({messages: [message]});
-    reply({status: 1});
-    await extension._poll();
-    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: received',
-        'Highest message update: HTTP 200');
-    check(api.poSecret === secret && api.poUserKey === user, 'login credentials');
-    check(requests[2].url.endsWith(`?secret=${secret}&device_id=${deviceID}`), 'retrieval query');
-    const update = requests[3];
-    check(update.url.endsWith(`/devices/${deviceID}/update_highest_message.json`) &&
-        update.form.message === message.id_str && update.form.secret === secret, 'update parameters');
-    login();
-    reply({messages: [message]});
-    await extension._poll();
-    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: duplicate');
-    check(requests.length === 6 && api.lastID === message.id_str && api.lastDeletedID === message.id_str,
-        'duplicate update suppression');
-    check(JSON.stringify(notifications) === JSON.stringify([[message.title, message.message, message.icon]]),
-        'original notification delivered once');
+    for (const [response, kind, diagnostic] of [
+        [{throws: 'send'}, 'offline', 'offline'],
+        [{body: marker('malformed'), http: 500}, 'temporary', 'HTTP 500 temporary'],
+        ...[{other: secret}, secret, {name: [`${device} already been taken`, marker('server')]}]
+            .map(errors => [{body: JSON.stringify({status: 0, errors}), http: 400},
+                errors.name ? 'conflict' : 'rejected', 'HTTP 400 rejected']),
+    ]) {
+        replies.push(response);
+        check((await api.register(device, secret, false)).kind === kind, 'registration failure');
+        expectLogs(`Device registration: ${diagnostic}`);
+    }
+    reply({status: 1, id: deviceID});
+    check((await api.register(device, secret, true)).device === deviceID, 'forced registration');
+    const form = requests.at(-1).form;
+    check(form.force === '1' && form.secret === secret && form.name === device, 'registration parameters');
+    expectLogs('Device registration: HTTP 200 ok');
 
-    async function checkRetry(batch, appended = []) {
-        const retryApi = new API(settings);
-        extension._api = retryApi;
-        expectLogs('Loaded Soup version: 3.6');
-        notifications.length = 0;
-        const retryStart = requests.length;
-        const updates = () => requests.slice(retryStart).filter(req => req.url === update.url);
+    const post = () => api.httpRequest(url, {data: marker('form')}, null, url);
+    reply({errors: privateValues}, 403);
+    check((await post()).data.errors[0] === email, 'non-OK JSON');
+    expectLogs('Request: HTTP 403 rejected');
+    for (const http of [200, 502, secret, 123456789, 401.5]) {
+        replies.push({http, body: marker('malformed') + secret});
+        check((await post()).failure === 'malformed', 'unreadable response');
+        const code = [200, 502].includes(http) ? ` HTTP ${http}` : '';
+        expectLogs(`Request:${code} ${http >= 500 ? 'temporary' : 'malformed'}`);
+    }
+    Soup.Message.new = failTransport;
+    check((await api.httpRequest(url)).kind === 'offline', 'request construction');
+    Soup.Message.new = request;
+    replies.push({throws: 'read'});
+    check((await post()).kind === 'offline', 'read failure');
+    expectLogs('Request: offline', 'Request: offline');
+
+    const fetched = 'Message retrieval: HTTP 200 ok';
+    const updated = 'Highest message update: HTTP 200 ok';
+    const offline = 'Highest message update: offline';
+    async function checkRetry(batch, appended = [], failedIndex = -1) {
+        const notifications = [];
+        const timers = [];
+        const notify = (...args) => {
+            if (notifications.length === failedIndex)
+                failTransport();
+            notifications.push(args);
+        };
+        const poller = new Poller(settings, null, api, notify, (_, callback) => timers.push(callback));
+        const run = {ref: 'ref', record: {secret, device: deviceID}, seen: new Set(), delay: 7};
+        poller.run = run;
+        timers.push(() => poller.poll(run));
+        const start = requests.length;
+        const updates = () => requests.slice(start).filter(req => req.type === 'POST');
         const delivered = messages => JSON.stringify(notifications) ===
             JSON.stringify(messages.map(msg => [msg.title, msg.message, msg.icon]));
-        login();
-        reply({messages: batch});
-        replies.push({throws: 'send'});
-        await extension._poll();
-        expectLogs(...loggedIn, 'Message retrieval: HTTP 200', ...batch.map(() => 'Message retrieval: received'),
-            'Highest message update: transport failure');
-        check(delivered(batch) && retryApi.lastID === batch.at(-1).id_str &&
-            retryApi.lastDeletedID === null && updates().length === 1 &&
-            updates()[0].form.message === batch.at(-1).id_str, 'failed update remains pending');
+        async function tick(messages, update, ...logs) {
+            reply({status: 1, messages});
+            if (update)
+                replies.push(update);
+            await timers.shift()();
+            check(timers.length === 1 && !replies.length, 'timer rearmed and responses consumed');
+            expectLogs(fetched, ...logs);
+        }
+
+        await tick([...batch, null]);
+        check(!notifications.length && !updates().length && !run.seen.size && !run.lastDeletedID,
+            'invalid batch leaves delivery state unchanged');
+        if (failedIndex >= 0) {
+            await tick([...batch].reverse());
+            check(delivered(batch.slice(0, failedIndex)) && run.seen.size === failedIndex &&
+                !updates().length && !run.lastDeletedID, 'only successful notifications pending after throw');
+            failedIndex = -1;
+        }
+        await tick(batch, {throws: 'send'}, offline);
+        check(delivered(batch) && run.seen.size === batch.length && !run.lastDeletedID &&
+            updates().length === 1 && updates()[0].form.message === batch.at(-1).id_str,
+            'failed update remains pending');
+        const update = updates()[0];
+        check(update.url.endsWith(`/devices/${encodeURIComponent(deviceID)}/update_highest_message.json`) &&
+            update.form.secret === secret, 'update parameters');
 
         const replay = [...batch, ...appended];
         const highest = replay.at(-1);
-        login();
-        reply({messages: replay});
-        reply({status: '1'});
-        await extension._poll();
-        check(delivered(replay), 'retry delivers only appended messages');
-        expectLogs(...loggedIn, 'Message retrieval: HTTP 200', ...batch.map(() => 'Message retrieval: duplicate'),
-            ...appended.map(() => 'Message retrieval: received'), 'Highest message update: HTTP 200');
+        await tick(replay, {http: 200, body: '{"status":"1"}'}, updated);
+        check(delivered(replay) && !run.seen.size, 'retry delivers only missed messages');
         check(updates().length === 2 && updates()[1].form.message === highest.id_str &&
-            retryApi.lastDeletedID === highest.id_str, 'successful retry checkpoints the highest message');
-
-        login();
-        reply({messages: [highest]});
-        await extension._poll();
-        expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: duplicate');
+            run.lastDeletedID === highest.id_str, 'successful retry checkpoints the highest message');
+        await tick([highest]);
         check(updates().length === 2 && delivered(replay), 'no repeat update or notification');
     }
     await checkRetry([message]);
     await checkRetry([message, second]);
     await checkRetry([message, second], [third]);
-
-    const replayApi = new API(settings);
-    extension._api = replayApi;
-    expectLogs('Loaded Soup version: 3.6');
-    notifications.length = 0;
-    const start = requests.length;
-    login();
-    reply({messages: [message, second, null]});
-    await extension._poll();
-    check(notifications.length === 0 && requests.length === start + 2 &&
-        replayApi.pendingMessageIDs.size === 0 && replayApi.lastID === null &&
-        replayApi.lastDeletedID === null, 'aborted batch leaves delivery state unchanged');
-    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: invalid response',
-        'Poll returned no result');
-
-    login();
-    reply({messages: [message, second]});
-    reply({status: 1});
-    await extension._poll();
-    check(JSON.stringify(notifications) === JSON.stringify([message, second].map(msg =>
-        [msg.title, msg.message, msg.icon])), 'valid replay delivers both notifications exactly once');
-    check(requests.length === start + 5 && requests.at(-1).url === update.url &&
-        requests.at(-1).form.message === second.id_str && replayApi.lastDeletedID === second.id_str,
-        'valid replay confirms the highest ID');
-    expectLogs(...loggedIn, 'Message retrieval: HTTP 200', 'Message retrieval: received',
-        'Message retrieval: received', 'Highest message update: HTTP 200');
-
-    const post = () => api.httpRequest(url, 'POST', {data: marker('form')},
-        {Authorization: marker('header')}, url);
-    reply({errors: privateValues}, 403);
-    check(post().errors[0] === email && requests.at(-1).headers.Authorization === marker('header'),
-        'non-OK JSON and request headers');
-    expectLogs('Request: HTTP failure 403');
-    for (const status of [200, 502, secret, 123456789, 401.5]) {
-        replies.push({status, body: marker('malformed') + secret});
-        check(post() === null, 'unreadable response');
-        const outcome = status === 200 ? 'HTTP 200' : status === 502 ? 'HTTP failure 502' : 'HTTP failure';
-        expectLogs(`Request: ${outcome}`, 'Request: invalid response');
-    }
-    Soup.Message.new = failTransport;
-    check(api.httpRequest(url) === null, 'request construction');
-    Soup.Message.new = request;
-    expectLogs('Request: transport failure');
-    replies.push({throws: 'read'});
-    check(post() === null, 'read failure');
-    expectLogs('Request: transport failure');
-
-    const page = new Page();
-    const toasts = [];
-    const entry = text => ({get_buffer: () => ({text})});
-    const connect = name => page.testConnectivity(api, {add_toast: toast => toasts.push(toast.title)},
-        entry(name), entry(email), entry(password), {set_active() {}});
-    check(!connect(''), 'incomplete login');
-    expectLogs('Incomplete login attempt');
-    const prefsLogin = [...loggedIn, 'Success!'];
-    const registrationFailed = 'Device registration: failed';
-    for (const [response, diagnostics] of [
-        [{throws: 'send'}, ['Device registration: transport failure']],
-        [{body: marker('malformed'), status: 500},
-            ['Device registration: HTTP failure 500', 'Device registration: invalid response']],
-        [{body: JSON.stringify({errors: {other: secret}}), status: 400}, ['Device registration: HTTP failure 400']],
-        [{body: JSON.stringify({errors: secret}), status: 400}, ['Device registration: HTTP failure 400']],
-    ]) {
-        login();
-        replies.push(response);
-        check(!connect(device) && toasts.pop() === 'Failed to register device.' && !dialog &&
-            values.devicename === 'old' && values.deviceid === deviceID, 'generic registration failure');
-        expectLogs(...prefsLogin, ...diagnostics, registrationFailed);
-    }
-    login();
-    reply({errors: {name: [`${device} already been taken`, marker('server')]}}, 400);
-    check(!connect(device) && dialog && toasts.at(-1).includes(device), 'name conflict dialog');
-    expectLogs(...prefsLogin, 'Device registration: HTTP failure 400', registrationFailed);
-    login();
-    reply({status: 1, id: deviceID});
-    check(dialog.respond(dialog, 1) && values.devicename === device && values.deviceid === deviceID,
-        'forced registration');
-    const form = requests.at(-1).form;
-    check(form.force === 1 && form.secret === secret && form.name === device, 'registration parameters');
-    expectLogs(...prefsLogin, 'Device registration: HTTP 200', 'Device registration: succeeded');
-
-    extension._api = {poll: failTransport};
-    await extension._poll();
-    expectLogs('API poll failed');
-    extension.path = marker('path');
-    reply({});
-    check(extension.getCachedIcon(message.icon).endsWith(`${message.icon}.png`), 'icon path');
-    expectLogs('Icon cache write failed');
-    async function tick() {
-        check(timers.shift()() === false, 'remove fired timer');
-        await new Promise(resolve => setImmediate(resolve));
-        check(timers.length === 1 && !replies.length, 'timer rearmed and responses consumed');
-    }
-
-    const notify = extension.notify;
-    extension._schedulePoll();
-    for (const failedIndex of [0, 1]) {
-        const batch = failedIndex === 0 ? [message, second] : [message, second, third];
-        const scheduledApi = new API(settings);
-        extension._api = scheduledApi;
-        expectLogs('Loaded Soup version: 3.6');
-        notifications.length = 0;
-        extension.notify = (...args) => {
-            if (notifications.length === failedIndex)
-                failTransport();
-            notify(...args);
-        };
-        const before = requests.length;
-        login();
-        reply({messages: batch});
-        await tick();
-        check(requests.length === before + 2 && scheduledApi.lastDeletedID === null,
-            'no highest-message update after notification failure');
-        check(notifications.length === failedIndex && scheduledApi.pendingMessageIDs.size === failedIndex &&
-            (failedIndex === 0 || scheduledApi.pendingMessageIDs.has(message.id_str)),
-            'only successful notifications pending after throw');
-        expectLogs(...loggedIn, 'Message retrieval: HTTP 200',
-            ...batch.slice(0, failedIndex + 1).map(() => 'Message retrieval: received'), 'Scheduled poll failed');
-
-        extension.notify = notify;
-        for (const retry of [false, true]) {
-            login();
-            reply({messages: batch});
-            replies.push(retry ? {status: 200, body: '{"status":1}'} : {throws: 'send'});
-            await tick();
-            check(JSON.stringify(notifications) === JSON.stringify(batch.map(msg =>
-                [msg.title, msg.message, msg.icon])), 'replay delivers failed and skipped notifications once');
-            const highest = batch.at(-1).id_str;
-            check(requests.at(-1).url === update.url && requests.at(-1).form.message === highest &&
-                scheduledApi.lastDeletedID === (retry ? highest : null) &&
-                scheduledApi.pendingMessageIDs.size === (retry ? 0 : batch.length),
-                'confirm complete delivery only after successful update');
-            expectLogs(...loggedIn, 'Message retrieval: HTTP 200',
-                ...batch.map((_, i) => retry || i < failedIndex ?
-                    'Message retrieval: duplicate' : 'Message retrieval: received'),
-                retry ? 'Highest message update: HTTP 200' : 'Highest message update: transport failure');
-        }
-    }
+    await checkRetry([message, second], [], 0);
+    await checkRetry([message, second, third], [], 1);
 }
 
 (async () => {

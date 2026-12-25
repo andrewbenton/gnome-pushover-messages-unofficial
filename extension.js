@@ -133,8 +133,8 @@ export default class PushoverExtension extends Extension {
                 try {
                     newFile.replace_contents(GLib.Bytes.new(bytes.get_data()), null, false,
                         Gio.FileCreateFlags.REPLACE_DESTINATION, null);
-                } catch (e) {
-                    this.log('Error in cached icon');
+                } catch {
+                    this.log('Icon cache write failed');
                 }
             }
         }
