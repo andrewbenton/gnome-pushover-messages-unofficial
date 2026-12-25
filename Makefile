@@ -17,7 +17,7 @@ export INSTALL_ROOT
 SCHEMA := schemas/org.gnome.shell.extensions.pushover.gschema.xml
 # Only ship the bundled icon; the extension caches downloaded icons alongside it.
 FILES := metadata.json extension.js prefs.js stylesheet.css LICENSE \
-	lib/api.js lib/iconAppearance.js \
+	lib/api.js lib/iconAppearance.js lib/poller.js lib/sessionStore.js lib/signIn.js \
 	preferences/generalPage.js preferences/aboutPage.js \
 	img/logo-bar.png img/logo-bar-dark.png \
 	img/logo-bar-symbolic.svg img/logo-bar-dark-symbolic.svg \

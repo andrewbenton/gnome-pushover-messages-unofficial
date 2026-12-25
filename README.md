@@ -9,10 +9,38 @@ GNOME notifications:
 
 ![image](https://user-images.githubusercontent.com/4825211/193239910-3fab4768-9640-4831-9790-fce06d29ba52.png)
 
-Settings screen and how notifications look like in the GNOME Message tray:
+## Sign in and manage notifications
 
-![image](https://user-images.githubusercontent.com/4825211/193471194-8eb0eab3-d68f-4135-b41f-4e8aaddbbf02.png)
-![image](https://user-images.githubusercontent.com/4825211/193472141-fb3ef9e7-2e1d-409b-b27a-fac2fbd08b15.png)
+Install GJS, libsoup 3, GTK 4, libadwaita and libsecret (including their
+introspection data). Configure a persistent default keyring with a Secret
+Service provider such as GNOME Keyring.
+
+Open **Pushover → Settings**, enter your case-sensitive email, password and a
+device name, then choose **Sign in**. If prompted, submit the current two-factor
+code, including any leading zeros. You can cancel or retry a rejected code.
+If a device name is taken, choose another or confirm takeover. Taking over a
+device can interrupt delivery to its previous client.
+
+The [Pushover Open Client API](https://pushover.net/api/client#login) uses
+interactive login to receive messages. An application token is for sending
+messages. The extension discards your password and code and saves the user
+key, session secret, device ID and name together in your keyring. Preferences
+and Shell use an opaque reference in GSettings to share the active session.
+On upgrade, either process clears legacy email, password and device ID settings
+even when notifications are off. Sign in once to set up secure storage.
+
+- Turn **Pushover notifications** off to pause and back on to resume.
+  Restarting Shell reuses the saved session.
+- **Change account** pauses delivery before sign-in. Cancelling leaves the
+  previous session paused. **Sign out** stops delivery and deletes the local
+  session. It does not unregister your device on pushover.net.
+- If the keyring is locked, use **Unlock / Retry** in Settings. If deletion
+  was incomplete, retry after unlocking to remove the retired entry. The
+  extension ignores retired sessions and has no plaintext fallback.
+- Temporary connection failures retry with increasing delays up to five
+  minutes. If Pushover rejects the session, sign in again. For a disabled
+  device, re-enable it on pushover.net and retry, or sign in to register a
+  device again.
 
 
 # Installation
@@ -56,6 +84,33 @@ stage=$(mktemp -d)
 make install INSTALL_ROOT="$stage"
 ls "$stage"
 ```
+
+## Development checks
+
+From the repository root:
+
+```sh
+glib-compile-schemas --strict --dry-run schemas
+tmp=$(mktemp -d)
+glib-compile-schemas --strict --targetdir="$tmp" schemas
+cmp "$tmp/gschemas.compiled" schemas/gschemas.compiled
+GSETTINGS_BACKEND=memory GSETTINGS_SCHEMA_DIR="$PWD/schemas" gjs -m tests/run.js
+```
+
+Tests use synthetic credentials, an in-memory store, simulated HTTP responses
+and a manual timer. For desktop smoke testing on GNOME Shell 46–51, use a
+disposable account and keyring:
+
+1. Start Preferences and Shell in either order after upgrading. Confirm legacy
+   settings are empty and debug logs and keyring labels contain no account data.
+2. Cancel a two-factor prompt, then sign in. Confirm one notification arrives
+   for a test message. Pause, resume and restart Shell without signing in again.
+3. Lock the keyring before restarting Shell. Check for a single pause notice
+   and no background prompts. Unlock from Preferences and retry.
+4. Disable the device remotely and check recovery in both processes. Switch
+   accounts using the same device name and check that delivery follows the
+   active account. Sign out and verify keyring deletion, including after a
+   locked sign-out followed by unlock and retry.
 
 # License
 The gnome extension is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation; either version 3 of the License, or (at your option) any later version.

@@ -34,10 +34,9 @@ import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 
 import {PushoverAPI} from './lib/api.js';
+import {SessionStore} from './lib/sessionStore.js';
+import {Poller} from './lib/poller.js';
 import {IconAppearance} from './lib/iconAppearance.js';
-
-// Be friendly, refresh every 7 secs
-const POLL_TIMEOUT = 7;
 
 const Indicator = GObject.registerClass(
     class Indicator extends PanelMenu.Button {
@@ -73,12 +72,10 @@ export default class PushoverExtension extends Extension {
         super(metadata);
 
         this._settings = null;
-        this._api = null;
+        this._poller = null;
         this._indicator = null;
-        this._sourceLoopID = null;
         this._source = null;
         this._fallbackHandlers = new Map();
-        this._previousEnablementStatus = false;
     }
 
     log(s) {
@@ -128,7 +125,7 @@ export default class PushoverExtension extends Extension {
             // download and save in cache folder
             // do this synchronously to ensure notifications always get a logo
             const url = 'https://api.pushover.net/icons/' + iconName + '.png';
-            const session = new Soup.Session();
+            const session = new Soup.Session({timeout: 5});
             const message = Soup.Message.new('GET', url);
             const bytes = session.send_and_read(message, null);
 
@@ -136,8 +133,8 @@ export default class PushoverExtension extends Extension {
                 try {
                     newFile.replace_contents(GLib.Bytes.new(bytes.get_data()), null, false,
                         Gio.FileCreateFlags.REPLACE_DESTINATION, null);
-                } catch {
-                    this.log('Icon cache write failed');
+                } catch (e) {
+                    this.log('Error in cached icon');
                 }
             }
         }
@@ -161,18 +158,25 @@ export default class PushoverExtension extends Extension {
             Main.messageTray.add(this._source);
         }
 
-        const fallback = iconName == null;
-        const gicon = fallback ? this._source.icon
-            : new Gio.FileIcon({file: Gio.File.new_for_path(this.getCachedIcon(iconName))});
+        let appIcon = null;
+        if (typeof iconName === 'string' && /^[\w-]+$/.test(iconName)) {
+            try {
+                const file = Gio.File.new_for_path(this.getCachedIcon(iconName));
+                if (file.query_exists(null))
+                    appIcon = new Gio.FileIcon({file});
+            } catch {
+                this.log('Application icon unavailable');
+            }
+        }
         const notification = new MessageTray.Notification({
             source: this._source,
             title,
             body: msg,
-            gicon,
+            gicon: appIcon ?? this._source.icon,
             urgency: MessageTray.Urgency.NORMAL,
         });
 
-        if (fallback) {
+        if (!appIcon) {
             const id = notification.connect('destroy', () => {
                 notification.disconnect(id);
                 this._fallbackHandlers.delete(notification);
@@ -182,61 +186,10 @@ export default class PushoverExtension extends Extension {
         this._source.addNotification(notification);
     }
 
-    // Poll the Pushover API once; re-arm the timer afterwards.
-    async _poll() {
-        const isEnabled = this._settings.get_boolean('connected');
-
-        // if in Prefs the loop is disabled - dont engage Pushover processing
-        if (this._previousEnablementStatus !== isEnabled) {
-            if (this._previousEnablementStatus) {
-                this.notify('Pushover notifications', 'Disabled');
-            } else {
-                this.notify('Pushover notifications', 'Enabled');
-            }
-
-            this._previousEnablementStatus = isEnabled;
-        }
-
-        if (!isEnabled)
-            return;
-
-        let msgs = null;
-        try {
-            msgs = this._api.poll();
-        } catch {
-            this.log('API poll failed');
-            return;
-        }
-
-        if (msgs != null) {
-            this._api.deliverMessages(msgs, msg => {
-                this.notify(msg.title, msg.message, msg.icon);
-            });
-        } else {
-            this.log('Poll returned no result');
-        }
-    }
-
-    // Wait until time elapsed before polling Pushover API again, do this async.
-    _schedulePoll() {
-        this._sourceLoopID = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, POLL_TIMEOUT, () => {
-            // reinvoke itself once the current poll has settled
-            this._poll().catch(() => {
-                this.log('Scheduled poll failed');
-            }).finally(() => {
-                this._schedulePoll();
-            });
-
-            return GLib.SOURCE_REMOVE;
-        });
-    }
-
     enable() {
         // Retrieve settings from schema
         this._settings = this.getSettings();
         this._appearance = new IconAppearance(this._settings, this.path);
-
-        this._api = new PushoverAPI(this._settings);
 
         this._indicator = new Indicator(this);
         this._appearance.onLogoChanged = () => this._refreshIcons();
@@ -244,26 +197,21 @@ export default class PushoverExtension extends Extension {
 
         this.log('Started');
 
-        // Start
-        this._schedulePoll();
+        this._poller = new Poller(this._settings, new SessionStore(this._settings),
+            new PushoverAPI(this._settings), this.notify.bind(this));
+        this._poller.start();
     }
 
     disable() {
+        this._poller?.stop();
+        this._poller = null;
         this._appearance?.destroy();
         this._appearance = null;
+        this._source?.destroy();
         this._clearSource();
         if (this._indicator) {
             this._indicator.destroy();
             this._indicator = null;
-        }
-
-        this._api?.disable();
-        this._api = null;
-
-        // Remove timer loop altogether
-        if (this._sourceLoopID) {
-            GLib.Source.remove(this._sourceLoopID);
-            this._sourceLoopID = null;
         }
 
         this.log('Stopped');

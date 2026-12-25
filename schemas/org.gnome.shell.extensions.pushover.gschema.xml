@@ -6,8 +6,19 @@
 
     <key type="b" name="connected">
       <default>false</default>
-      <summary>Previous connected state</summary>
-      <description>Previous connected state</description>
+      <summary>Enable notifications for the active session</summary>
+    </key>
+    <key type="s" name="session-ref">
+      <default>""</default>
+      <summary>Opaque keyring reference</summary>
+    </key>
+    <key type="as" name="pending-deletions">
+      <default>[]</default>
+      <summary>Retired keyring references awaiting deletion</summary>
+    </key>
+    <key type="s" name="recovery">
+      <default>""</default>
+      <summary>Reason notifications require user action</summary>
     </key>
 
     <key type="b" name="darkmode">
@@ -41,14 +52,12 @@
 
     <key type="s" name="email">
       <default>""</default>
-      <summary>E-mail</summary>
-      <description>Pushover E-mail</description>
+      <summary>Deprecated: reset during migration</summary>
     </key>
 
     <key type="s" name="password">
       <default>""</default>
-      <summary>Password</summary>
-      <description>Pushover Password</description>
+      <summary>Deprecated: reset during migration</summary>
     </key>
 
   <key type="s" name="devicename">
@@ -59,8 +68,7 @@
 
     <key type="s" name="deviceid">
       <default>""</default>
-      <summary>Device ID</summary>
-      <description>Pushover Device ID</description>
+      <summary>Deprecated: reset during migration</summary>
     </key>
     
 

@@ -31,7 +31,7 @@ export default class PushoverPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
         const appearance = new IconAppearance(settings, this.path);
-        const generalPage = new GeneralPage(settings, window, appearance);
+        const generalPage = new GeneralPage(settings, appearance);
         const aboutPage = new AboutPage(this, appearance);
 
         const prefsWidth = 700;
@@ -44,6 +44,7 @@ export default class PushoverPreferences extends ExtensionPreferences {
         window.add(aboutPage);
 
         window.connect('close-request', () => {
+            generalPage.close();
             appearance.destroy();
             return false;
         });

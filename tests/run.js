@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
+import Soup from 'gi://Soup?version=3.0';
+import {PushoverAPI} from '../lib/api.js';
+import {activeRef, attributes, label, migrate, SessionStore} from '../lib/sessionStore.js';
+import {SignIn} from '../lib/signIn.js';
+import {Poller} from '../lib/poller.js';
+
+if (GLib.getenv('GSETTINGS_BACKEND') !== 'memory')
+    throw new Error('Run tests with GSETTINGS_BACKEND=memory');
+
+let checks = 0;
+function check(condition, description) {
+    if (!condition)
+        throw new Error(description);
+    checks++;
+}
+const tick = () => new Promise(resolve => GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+    resolve();
+    return GLib.SOURCE_REMOVE;
+}));
+const settings = () => new Gio.Settings({schema_id: 'org.gnome.shell.extensions.pushover'});
+const email = 'Case+Test@example.org';
+const password = 'Sentinel&+ =?#';
+const secret = 'SentinelSecret+&/';
+const user = 'SentinelUser';
+const device = 'SentinelDevice/?';
+const code = '001234';
+const response = (data, http = 200) => ({http, body: JSON.stringify(data)});
+const login = response({status: 1, id: user, secret});
+const registered = response({status: 1, id: device});
+const challenge = response({status: 0}, 412);
+const conflict = response({status: 0, errors: {name: ['has already been taken']}}, 400);
+const denied = response({status: 0, errors: [secret]}, 401);
+const disabled = response({status: 0, errors: {device_id: ['disabled']}}, 400);
+const ok = response({status: 1});
+const empty = response({status: 1, messages: []});
+const id = '9999999999999999999';
+const batch = response({status: 1, messages: ['1', id].map(id_str =>
+    ({id_str, message: password, title: email, receipt: secret}))});
+const logs = [];
+
+function fixture(...queue) {
+    const s = settings();
+    for (const key of s.settings_schema.list_keys())
+        s.reset(key);
+    s.set_boolean('debug', true);
+    const records = new Map();
+    const backend = {
+        async open(unlock) {
+            if (this.offline)
+                throw new Error(secret);
+            if (unlock)
+                this.locked = false;
+            return this.locked ? null : this;
+        },
+        async read(ref) {
+            return this.badRead ? '{}' : records.get(ref) ?? null;
+        },
+        async write(ref, text) {
+            if (this.failWrite)
+                throw new Error(password);
+            records.set(ref, text);
+        },
+        async remove(ref) {
+            if (this.failDelete)
+                throw new Error(secret);
+            records.delete(ref);
+        },
+    };
+    const store = new SessionStore(s, backend);
+    const calls = [];
+    const api = new PushoverAPI(s, async (url, form, cancel) => {
+        calls.push({url, form, cancel});
+        const next = queue.shift();
+        if (!next)
+            throw new Error(secret);
+        return next;
+    }, message => logs.push(message));
+    const f = {s, records, backend, store, calls, queue, api, notices: [], timers: []};
+    f.controller = new SignIn(s, store, api, state => f.state = state);
+    f.start = () => f.controller.start(email, password, 'GNOME');
+    f.shell = async () => {
+        const other = settings();
+        f.poller = new Poller(other, new SessionStore(other, backend), api,
+            (...args) => f.notices.push(args), (delay, callback) => {
+                const timer = {delay, callback};
+                f.timers.push(timer);
+                return () => f.timers.splice(f.timers.indexOf(timer), 1);
+            });
+        f.poller.start();
+        await tick();
+    };
+    f.advance = async delay => {
+        check(f.timers.length === 1 && f.timers[0].delay === delay, `one timer at ${delay}`);
+        await f.timers.shift().callback();
+    };
+    return f;
+}
+
+function noLeaks(f) {
+    const values = f.s.settings_schema.list_keys().map(k => f.s.get_value(k).print(false));
+    const observable = JSON.stringify([logs, values, label, attributes(activeRef(f.s))]);
+    for (const value of [password, email, user, secret, device, code])
+        check(!observable.includes(value), 'credentials excluded from metadata, settings and logs');
+}
+
+async function authTests() {
+    const f = fixture(challenge, denied, login, registered);
+    await Promise.all([f.start(), f.start()]);
+    check(f.state === 'challenge' && f.calls.length === 1, 'one challenge');
+    check(!('twofa' in f.calls[0].form), 'initial form omits code');
+    await f.controller.submit('000000');
+    check(f.state === 'wrongCode' && f.calls.length === 2, 'no automatic code retry');
+    await Promise.all([f.controller.submit(code), f.controller.submit(code)]);
+    check(f.calls.length === 4 && f.state === 'ok', 'one registration');
+    const form = f.calls[2].form;
+    check(form.twofa === code && form.email === email && form.password === password, 'exact inputs');
+    check(f.calls[3].form.name === 'GNOME' && f.calls[3].form.secret === secret, 'first default device');
+    check(!f.controller.attempt && ![...f.records.values()][0].includes(password), 'discard password');
+    noLeaks(f);
+    f.queue.push(login);
+    await f.start();
+    check(f.calls.length === 5 && f.records.size === 1, 'same account and name reuse device');
+    f.queue.push(response({status: 1, id: 'other', secret: 'other'}), registered);
+    await f.start();
+    check(f.calls.length === 7 && f.calls[6].form.secret === 'other', 'new account registers');
+
+    for (const [reply, state] of [
+        [denied, 'credentials'], [null, 'offline'], [{http: 500, body: secret}, 'temporary'],
+        [{http: 200, body: secret}, 'malformed'], [response({status: 1, id: user, secret}, 412), 'malformed'],
+        [response({status: 0, id: user, secret}), 'credentials'],
+        ...[{secret}, {status: 1, secret}, {status: 1, secret, id: ' '},
+            {status: 1, id: user, secret: ''}, {status: '1', secret, id: user}]
+            .map(data => [response(data), 'malformed']),
+    ]) {
+        const failed = fixture(reply);
+        await failed.start();
+        check(failed.state === state && failed.calls.length === 1 && !failed.controller.attempt &&
+            !activeRef(failed.s), `terminal ${state}`);
+    }
+    const malformed = fixture({http: 412, body: secret});
+    const raw = await malformed.api.httpRequest('test', null, null);
+    check(raw.http === 412 && raw.failure === 'malformed', 'retain HTTP on parse error');
+    for (const reply of [challenge, conflict]) {
+        const cancelled = fixture(...(reply === conflict ? [login, reply] : [reply]));
+        await cancelled.start();
+        cancelled.controller.cancel();
+        await cancelled.controller.submit(code);
+        await cancelled.controller.resolveConflict();
+        check(!activeRef(cancelled.s) && cancelled.calls.length === (reply === conflict ? 2 : 1),
+            'cancel prompt');
+    }
+    for (const rename of [null, 'Other']) {
+        const c = fixture(login, conflict, registered);
+        await c.start();
+        check(c.state === 'conflict' && !c.controller.attempt.password, 'release password before conflict');
+        await c.controller.resolveConflict(rename);
+        const retry = c.calls[2].form;
+        check(c.calls.length === 3 && retry.secret === secret &&
+            (rename ? retry.name === rename && !retry.force : retry.force === '1'), 'registration only');
+    }
+    for (const reply of [response({status: 0, errors: 'oops'}), response({status: 1, id: ''}),
+        response({status: 0, errors: {name: ['invalid']}})]) {
+        const c = fixture(login, reply);
+        await c.start();
+        check(!activeRef(c.s) && !c.controller.attempt, 'registration failure never becomes ID');
+    }
+    let release;
+    const closing = fixture(new Promise(resolve => release = resolve));
+    const work = closing.start();
+    await tick();
+    closing.controller.cancel();
+    release(login);
+    await work;
+    check(closing.calls[0].cancel.is_cancelled() && closing.calls.length === 1, 'ignore login after close');
+}
+
+async function storageTests() {
+    const blocked = fixture();
+    blocked.s.set_string('password', password);
+    blocked.s.set_boolean('connected', true);
+    const readOnly = {
+        reset() {},
+        get_user_value: key => blocked.s.get_user_value(key),
+        get_string: key => blocked.s.get_string(key),
+        set_string: (key, value) => blocked.s.set_string(key, value),
+        set_boolean: (key, value) => blocked.s.set_boolean(key, value),
+    };
+    check(!migrate(readOnly) && !blocked.s.get_boolean('connected') &&
+        blocked.s.get_string('recovery') === 'migration', 'failed cleanup stops service');
+    check(migrate(blocked.s) && blocked.s.get_string('recovery') === 'signin',
+        'retry migration after permissions restored');
+    for (const prefsFirst of [true, false]) {
+        const f = fixture();
+        f.backend.locked = true;
+        for (const key of ['email', 'password', 'deviceid'])
+            f.s.set_string(key, password);
+        f.s.set_boolean('connected', true);
+        if (prefsFirst)
+            migrate(f.s);
+        await f.shell();
+        migrate(f.s);
+        check(!f.s.get_boolean('connected') && f.s.get_boolean('debug') && !f.calls.length,
+            'migration in either order');
+        noLeaks(f);
+        f.poller.stop();
+    }
+    for (const flag of ['locked', 'offline', 'failWrite', 'badRead']) {
+        const f = fixture(login, registered);
+        f.backend[flag] = true;
+        await f.start();
+        check(!activeRef(f.s) && !f.s.get_boolean('connected') && !f.records.size, `fail closed: ${flag}`);
+        check(f.calls.length === (['locked', 'offline'].includes(flag) ? 0 : 2), 'storage preflight');
+    }
+    for (const kind of ['locked', 'missing', 'corrupt']) {
+        const f = fixture(login, registered);
+        await f.start();
+        f.s.set_string('password', password);
+        migrate(f.s);
+        check(!!activeRef(f.s) && f.s.get_boolean('connected'), 'preserve migrated reference');
+        if (kind === 'locked')
+            f.backend.locked = true;
+        else if (kind === 'missing')
+            f.records.clear();
+        else
+            f.records.set(activeRef(f.s), '{');
+        await f.shell();
+        check(f.s.get_string('recovery') === kind && !f.timers.length && f.calls.length === 2,
+            `stop on ${kind}`);
+        f.poller.stop();
+    }
+    for (const flag of ['locked', 'failDelete']) {
+        const f = fixture(login, registered);
+        await f.start();
+        f.backend[flag] = true;
+        check(!await f.store.signOut() && !activeRef(f.s) && f.records.size === 1, 'pending removal');
+        f.backend.failDelete = false;
+        check((await f.store.load(true)).kind === 'empty', 'unlock cannot restore retired record');
+        check(await f.store.cleanup() && !f.records.size, 'cleanup after unlock');
+    }
+}
+
+async function pollTests() {
+    const f = fixture(login, registered, batch, null, batch, ok, empty, empty, empty);
+    await f.start();
+    await f.shell();
+    const query = Soup.form_decode(f.calls[2].url.split('?')[1]);
+    check(query.secret === secret && query.device_id === device, 'encoded query');
+    check(f.calls[3].url.includes(encodeURIComponent(device)) && f.calls[3].form.message === id &&
+        !f.poller.run.lastDeletedID, 'encoded update, preserve id_str');
+    await f.advance(14);
+    check(f.poller.run.lastDeletedID === id && f.notices.length === 2, 'retry update without duplicates');
+    await f.advance(7);
+    f.s.set_boolean('connected', false);
+    check(!f.timers.length, 'pause cancels timer');
+    f.s.set_boolean('connected', true);
+    await tick();
+    f.poller.stop();
+    await f.shell();
+    check(f.calls.length === 9 && f.calls.slice(2).every(c => !c.url.includes('login') &&
+        !c.url.endsWith('devices.json')), 'zero authentication on resume and restart');
+    f.poller.stop();
+    noLeaks(f);
+
+    for (const failure of [denied, disabled, response({status: 0})]) {
+        for (const update of [true, false]) {
+            const p = fixture(login, registered, ...(update ? [batch] : []), failure);
+            await p.start();
+            await p.shell();
+            const count = p.calls.length;
+            check(!p.timers.length && !p.s.get_boolean('connected') &&
+                p.notices.length === (update ? 3 : 1), 'permanent stop with one warning');
+            check(!!activeRef(p.s) === (failure !== denied), 'only discard on session rejection');
+            p.poller.stop();
+            await p.shell();
+            check(p.calls.length === count && !p.timers.length, 'stopped across restart');
+            p.poller.stop();
+            if (failure === disabled) {
+                p.queue.push(login, registered);
+                await p.start();
+                check(p.calls.length === count + 2, 're-register rejected device');
+            }
+        }
+    }
+    const backoff = fixture(login, registered, null, response({}, 429), response({}, 503), empty, empty);
+    await backoff.start();
+    await backoff.shell();
+    for (const delay of [14, 28, 56, 7])
+        await backoff.advance(delay);
+    backoff.poller.stop();
+
+    let finishUpdate;
+    const late = fixture(login, registered, batch, new Promise(resolve => finishUpdate = resolve));
+    await late.start();
+    await late.shell();
+    await late.store.signOut();
+    late.queue.push(login, registered, empty);
+    await late.start();
+    await tick();
+    const replacement = activeRef(late.s);
+    finishUpdate(denied);
+    await tick();
+    check(late.calls[3].cancel.is_cancelled() && replacement && activeRef(late.s) === replacement &&
+        late.s.get_boolean('connected') && late.notices.length === 2 && late.timers.length === 1,
+        'late update rejection cannot revoke replacement session');
+    late.poller.stop();
+
+    for (const action of ['disable', 'switch', 'signOut']) {
+        let release;
+        const stale = fixture(login, registered, new Promise(resolve => release = resolve));
+        await stale.start();
+        await stale.shell();
+        if (action === 'disable')
+            stale.poller.stop();
+        else
+            await stale.store.signOut();
+        if (action === 'switch') {
+            stale.queue.push(response({status: 1, id: 'other', secret: 'other'}),
+                response({status: 1, id: 'new'}), empty);
+            await stale.start();
+            await tick();
+            check(stale.calls[5].url.includes('secret=other'), 'new account only');
+        }
+        release(batch);
+        await tick();
+        check(stale.calls[2].cancel.is_cancelled() && !stale.notices.length &&
+            stale.calls.length === (action === 'switch' ? 6 : 3) &&
+            stale.timers.length === (action === 'switch' ? 1 : 0), 'ignore stale fetch');
+        if (action !== 'disable')
+            stale.poller.stop();
+    }
+}
+
+await authTests();
+await storageTests();
+await pollTests();
+check(logs.length > 0, 'captured debug output');
+print(`${checks} checks passed`);
