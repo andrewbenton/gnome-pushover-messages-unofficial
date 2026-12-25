@@ -256,6 +256,16 @@ async function storageTests() {
         check((await f.store.load(true)).kind === 'empty', 'unlock cannot restore retired record');
         check(await f.store.cleanup() && !f.records.size, 'cleanup after unlock');
     }
+    for (const key of ['session-ref', 'connected']) {
+        const dropped = fixture(login, registered);
+        if (key === 'session-ref')
+            dropped.s.set_string = () => true;
+        else
+            dropped.s.set_boolean = () => true;
+        await dropped.start();
+        check(dropped.state !== 'ok' && !dropped.s.get_boolean('connected'),
+            `never report success after dropped ${key} write`);
+    }
     const deniedQueue = fixture(login, registered, login);
     await deniedQueue.start();
     const {s, records, backend, store} = deniedQueue;

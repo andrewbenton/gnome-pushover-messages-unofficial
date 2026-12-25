@@ -21,6 +21,7 @@ function feedback(state) {
         cancelled: _('Cancelled.'),
         switching: _('Notifications paused. Sign in to replace the current account.'),
         pauseFailed: _('Cannot pause notifications to change accounts. Check settings permissions and try again.'),
+        saveFailed: _('Could not enable notifications. Check settings permissions and reopen Settings.'),
         offline: _('Connection failed or timed out. Check your network and try again.'),
         temporary: _('Pushover is busy or unavailable. Try again later.'),
         malformed: _('Unexpected Pushover response. Check the service and try again.'),
@@ -103,8 +104,10 @@ export default GObject.registerClass(
             this.enabled = new Adw.SwitchRow({title: _('Pushover notifications')});
             service.add(this.enabled);
             this.enabled.connect('notify::active', () => {
-                if (!this.updating && this.enabled.sensitive)
-                    settings.set_boolean('connected', this.enabled.active);
+                if (!this.updating && this.enabled.sensitive &&
+                    (!settings.set_boolean('connected', this.enabled.active) ||
+                    settings.get_boolean('connected') !== this.enabled.active))
+                    this.render('saveFailed');
             });
             const behavior = new Adw.PreferencesGroup({title: _('Behavior')});
             this.add(behavior);
