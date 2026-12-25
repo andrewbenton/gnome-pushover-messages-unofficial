@@ -20,6 +20,7 @@ function feedback(state) {
         conflict: _('Name taken. Enter a different device name or take over the existing device.'),
         cancelled: _('Cancelled.'),
         switching: _('Notifications paused. Sign in to replace the current account.'),
+        pauseFailed: _('Cannot pause notifications to change accounts. Check settings permissions and try again.'),
         offline: _('Connection failed or timed out. Check your network and try again.'),
         temporary: _('Pushover is busy or unavailable. Try again later.'),
         malformed: _('Unexpected Pushover response. Check the service and try again.'),
@@ -48,7 +49,11 @@ export default GObject.registerClass(
             this.clean = migrate(settings);
             this.store = new SessionStore(settings);
             this.controller = new SignIn(settings, this.store, new PushoverAPI(settings), state => {
-                if (state === 'ok' || (state === 'cancelled' && this.switching)) {
+                if (state === 'pauseFailed') {
+                    this.switching = false;
+                    this.email.text = '';
+                    this.render(state);
+                } else if (state === 'ok' || (state === 'cancelled' && this.switching)) {
                     this.switching = false;
                     this.email.text = '';
                     if (!this.closed)
@@ -80,7 +85,8 @@ export default GObject.registerClass(
             this.cancel = button(_('Cancel'), () => this.controller.cancel());
             this.retry = button(_('Unlock / Retry'), () => this.refresh(true));
             this.switchAccount = button(_('Change account'), () => {
-                settings.set_boolean('connected', false);
+                if (!this.controller.pauseDelivery())
+                    return this.render('pauseFailed');
                 this.switching = true;
                 this.render('switching');
             });
@@ -90,7 +96,9 @@ export default GObject.registerClass(
             this.submit = button(_('Submit'), () => this.controller.submit(this.code.text));
             this.rename = button(_('Use new name'), () =>
                 this.controller.resolveConflict(this.device.text));
-            this.takeover = button(_('Take over device'), () => this.controller.resolveConflict());
+            this.takeover = button(_('Take over device'), () =>
+                this.controller.resolveConflict(this.device.text, true));
+            this.device.connect('changed', () => this.syncConflict());
 
             const service = new Adw.PreferencesGroup({title: _('Service')});
             this.add(service);
@@ -133,6 +141,12 @@ export default GObject.registerClass(
                     this.refresh();
             });
             this.refresh();
+        }
+
+        syncConflict() {
+            const sameName = this.device.text === this.controller.attempt?.name;
+            this.takeover.sensitive = sameName;
+            this.rename.sensitive = !sameName;
         }
 
         syncSwitch() {
@@ -192,6 +206,8 @@ export default GObject.registerClass(
             this.device.sensitive = form || conflict;
             this.submit.visible = this.code.visible = challenge;
             this.rename.visible = this.takeover.visible = conflict;
+            if (conflict)
+                this.syncConflict();
             this.cancel.visible = !!this.controller.attempt || (idle && !!this.switching);
             this.logout.visible = idle && active && !this.switching;
             this.switchAccount.visible = idle && active && !form && !blocked;

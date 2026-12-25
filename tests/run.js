@@ -148,18 +148,22 @@ async function authTests() {
         await cancelled.start();
         cancelled.controller.cancel();
         await cancelled.controller.submit(code);
-        await cancelled.controller.resolveConflict();
+        await cancelled.controller.resolveConflict('GNOME', true);
         check(!activeRef(cancelled.s) && cancelled.calls.length === (reply === conflict ? 2 : 1),
             'cancel prompt');
     }
-    for (const rename of [null, 'Other']) {
+    for (const [name, force] of [['GNOME', true], ['Laptop', false]]) {
         const c = fixture(login, conflict, registered);
         await c.start();
         check(c.state === 'conflict' && !c.controller.attempt.password, 'release password before conflict');
-        await c.controller.resolveConflict(rename);
+        await c.controller.resolveConflict('Laptop', true);
+        await c.controller.resolveConflict();
+        check(c.state === 'conflict' && c.calls.length === 2,
+            'edited or missing takeover target cannot trigger registration');
+        await c.controller.resolveConflict(name, force);
         const retry = c.calls[2].form;
         check(c.calls.length === 3 && retry.secret === secret &&
-            (rename ? retry.name === rename && !retry.force : retry.force === '1'), 'registration only');
+            retry.name === name && (force ? retry.force === '1' : !retry.force), 'registration only');
     }
     for (const reply of [response({status: 0, errors: 'oops'}), response({status: 1, id: ''}),
         response({status: 0, errors: {name: ['invalid']}})]) {
@@ -335,6 +339,20 @@ async function storageTests() {
 }
 
 async function pollTests() {
+    const managed = fixture(login, registered, empty, challenge);
+    await managed.start();
+    await managed.shell();
+    const original = activeRef(managed.s);
+    const write = managed.s.set_boolean.bind(managed.s);
+    managed.s.set_boolean = (key, value) => key !== 'connected' && write(key, value);
+    await managed.controller.start('other@example.org', password, 'Laptop');
+    check(managed.state === 'pauseFailed' && !managed.controller.attempt &&
+        managed.calls.length === 3 && managed.queue[0] === challenge,
+        'denied pause blocks authentication before a second account challenge');
+    check(managed.s.get_boolean('connected') && managed.timers.length === 1 &&
+        activeRef(managed.s) === original, 'denied switch leaves only the original poller active');
+    managed.poller.stop();
+
     const descending = response({status: 1, messages: ['9007199254740993', '9007199254740992', '99']
         .map(id_str => ({id_str, message: 'test'}))});
     const unordered = fixture(login, registered, descending, ok, descending);
