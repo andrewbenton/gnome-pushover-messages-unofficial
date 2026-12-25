@@ -253,11 +253,60 @@ async function storageTests() {
     check(!await store.signOut() && !activeRef(s) && s.get_string('session-ref') === original &&
         s.get_string('recovery') === 'deleting', 'denied retirement retains a disabled deletion handle');
     check(!await store.cleanup(), 'empty queue cannot report success during denied retirement');
-    const restarted = new SessionStore(settings(), backend);
-    check((await restarted.load(true)).kind === 'empty' && records.size === 1,
+    s.set_string('password', password);
+    s.reset = () => {};
+    check(!migrate(s) && s.get_string('recovery') === 'deleting' && !activeRef(s),
+        'failed legacy cleanup preserves denied sign-out');
+    backend.locked = false;
+    check((await store.load()).kind === 'empty', 'retired session stays unreadable during migration');
+    backend.locked = true;
+    await deniedQueue.shell();
+    const restored = settings();
+    check(migrate(restored) && !restored.get_string('password') &&
+        restored.get_string('recovery') === 'deleting', 'successful migration preserves deletion');
+    const restarted = new SessionStore(restored, backend);
+    const result = await restarted.load(true);
+    check(result.kind === 'empty' && records.size === 1,
         'unlock after restart cannot restore a session awaiting retirement');
-    check(await restarted.cleanup() && !records.size && !s.get_string('session-ref') &&
+    await restarted.retry(result, new Gio.Cancellable());
+    await tick();
+    check(!records.size && !s.get_string('session-ref') && !s.get_strv('pending-deletions').length &&
         !s.get_string('recovery'), 'retry retires and removes the retained secret');
+    check(!s.get_boolean('connected') && !deniedQueue.poller.run && !deniedQueue.timers.length &&
+        deniedQueue.calls.length === 3, 'Unlock / Retry never resumes retired session');
+    deniedQueue.poller.stop();
+
+    for (const scenario of ['concurrent', 'consumed', 'delete denied']) {
+        const delayed = fixture(login, registered);
+        let release;
+        const gate = new Promise(resolve => release = resolve);
+        delayed.backend.write = async (ref, text) => {
+            await gate;
+            delayed.records.set(ref, text);
+        };
+        const saving = delayed.start();
+        await tick();
+        const [ref] = delayed.s.get_strv('pending-deletions');
+        check(!!ref && !delayed.records.size, 'candidate reserved before delayed creation');
+        delayed.controller.cancel();
+        const other = new SessionStore(settings(), delayed.backend);
+        check(!await other.cleanup() && delayed.s.get_strv('pending-deletions').includes(ref),
+            'concurrent cleanup defers in-flight creation');
+        // A separate process does not share the in-memory creation guard.
+        if (scenario !== 'concurrent')
+            check(other.forget(ref), 'simulate reservation consumed in another process');
+        delayed.backend.failDelete = scenario === 'delete denied';
+        release();
+        await saving;
+        check(!activeRef(delayed.s) && !delayed.s.get_boolean('connected') &&
+            delayed.state === 'cancelled', 'late creation cannot publish after cancellation');
+        check(delayed.backend.failDelete
+            ? delayed.records.has(ref) && delayed.s.get_strv('pending-deletions').includes(ref)
+            : !delayed.records.size && !delayed.s.get_strv('pending-deletions').length,
+            'late creation is removed or queued despite concurrent cleanup');
+        delayed.backend.failDelete = false;
+        check(await other.cleanup() && !delayed.records.size, 'retry removes late creation');
+    }
 
     const refusedRemoval = fixture(login, registered);
     await refusedRemoval.start();

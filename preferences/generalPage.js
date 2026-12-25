@@ -154,15 +154,9 @@ export default GObject.registerClass(
             if (unlock && !['locked', 'unavailable'].includes(result.kind)) {
                 this.cleaning = true;
                 this.retryingDeletion = this.settings.get_string('recovery') === 'deleting';
-                await this.store.cleanup(false, cancel);
+                await this.store.retry(result, cancel);
                 this.cleaning = false;
                 this.retryingDeletion = false;
-                if (cancel.is_cancelled())
-                    return;
-                if (result.kind === 'ok' && this.settings.get_string('recovery')) {
-                    this.settings.set_string('recovery', '');
-                    this.settings.set_boolean('connected', true);
-                }
             }
             if (cancel.is_cancelled())
                 return;
