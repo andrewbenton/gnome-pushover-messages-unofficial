@@ -111,7 +111,14 @@ async function authTests() {
     await invalidPassword.controller.start(email, 'pass\0word', 'GNOME');
     check(invalidPassword.state === 'incomplete' && !invalidPassword.calls.length, 'no truncated login');
     const otherLogin = response({status: 1, id: 'other', secret: 'new'});
-    for (const bad of [null, response(null), response('error'), {http: 200, body: '{'},
+    const bytes = new TextEncoder().encode(response({status: 1, id: 'B?2', secret}).body);
+    bytes[bytes.indexOf(0x3f)] = 0xff;
+    const invalidUtf8 = {http: 200, body: bytes};
+    const malformedLogin = fixture(invalidUtf8);
+    await malformedLogin.start();
+    check(malformedLogin.state === 'malformed' && malformedLogin.calls.length === 1,
+        'reject invalid UTF-8 before registration');
+    for (const bad of [invalidUtf8, null, response(null), response('error'), {http: 200, body: '{'},
         ...[null, 3, ' ', 'a\0b', '\ud800', '\udfff'].map(id => response({status: 1, id}))]) {
         const switched = fixture(login, registered, otherLogin, bad, otherLogin,
             response({status: 1, id: 'replacement'}), batch, ok);
