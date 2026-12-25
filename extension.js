@@ -209,8 +209,7 @@ export default class PushoverExtension extends Extension {
         }
 
         if (msgs != null) {
-            // show notifications for each
-            msgs.forEach(msg => {
+            this._api.deliverMessages(msgs, msg => {
                 this.notify(msg.title, msg.message, msg.icon);
             });
         } else {

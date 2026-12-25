@@ -295,13 +295,56 @@ async function exercise(debug) {
     reply({});
     check(extension.getCachedIcon(message.icon).endsWith(`${message.icon}.png`), 'icon path');
     expectLogs('Icon cache write failed');
-    extension._api = {poll: () => [message]};
-    extension.notify = failTransport;
+    async function tick() {
+        check(timers.shift()() === false, 'remove fired timer');
+        await new Promise(resolve => setImmediate(resolve));
+        check(timers.length === 1 && !replies.length, 'timer rearmed and responses consumed');
+    }
+
+    const notify = extension.notify;
     extension._schedulePoll();
-    check(timers.shift()() === false, 'remove fired timer');
-    await new Promise(resolve => setImmediate(resolve));
-    check(timers.length === 1 && !replies.length, 'timer rearmed and responses consumed');
-    expectLogs('Scheduled poll failed');
+    for (const failedIndex of [0, 1]) {
+        const batch = failedIndex === 0 ? [message, second] : [message, second, third];
+        const scheduledApi = new API(settings);
+        extension._api = scheduledApi;
+        expectLogs('Loaded Soup version: 3.6');
+        notifications.length = 0;
+        extension.notify = (...args) => {
+            if (notifications.length === failedIndex)
+                failTransport();
+            notify(...args);
+        };
+        const before = requests.length;
+        login();
+        reply({messages: batch});
+        await tick();
+        check(requests.length === before + 2 && scheduledApi.lastDeletedID === null,
+            'no highest-message update after notification failure');
+        check(notifications.length === failedIndex && scheduledApi.pendingMessageIDs.size === failedIndex &&
+            (failedIndex === 0 || scheduledApi.pendingMessageIDs.has(message.id_str)),
+            'only successful notifications pending after throw');
+        expectLogs(...loggedIn, 'Message retrieval: HTTP 200',
+            ...batch.slice(0, failedIndex + 1).map(() => 'Message retrieval: received'), 'Scheduled poll failed');
+
+        extension.notify = notify;
+        for (const retry of [false, true]) {
+            login();
+            reply({messages: batch});
+            replies.push(retry ? {status: 200, body: '{"status":1}'} : {throws: 'send'});
+            await tick();
+            check(JSON.stringify(notifications) === JSON.stringify(batch.map(msg =>
+                [msg.title, msg.message, msg.icon])), 'replay delivers failed and skipped notifications once');
+            const highest = batch.at(-1).id_str;
+            check(requests.at(-1).url === update.url && requests.at(-1).form.message === highest &&
+                scheduledApi.lastDeletedID === (retry ? highest : null) &&
+                scheduledApi.pendingMessageIDs.size === (retry ? 0 : batch.length),
+                'confirm complete delivery only after successful update');
+            expectLogs(...loggedIn, 'Message retrieval: HTTP 200',
+                ...batch.map((_, i) => retry || i < failedIndex ?
+                    'Message retrieval: duplicate' : 'Message retrieval: received'),
+                retry ? 'Highest message update: HTTP 200' : 'Highest message update: transport failure');
+        }
+    }
 }
 
 (async () => {
