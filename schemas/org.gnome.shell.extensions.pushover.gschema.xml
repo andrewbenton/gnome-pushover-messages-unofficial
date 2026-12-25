@@ -12,6 +12,10 @@
       <default>""</default>
       <summary>Opaque keyring reference</summary>
     </key>
+    <key type="s" name="rejected-device-ref">
+      <default>""</default>
+      <summary>Opaque session reference awaiting successful device recovery</summary>
+    </key>
     <key type="as" name="pending-deletions">
       <default>[]</default>
       <summary>Retired keyring references awaiting deletion</summary>

@@ -399,6 +399,31 @@ async function pollTests() {
             }
         }
     }
+    const unavailable = response({}, 503);
+    for (const [recovered, ...retry] of [
+        [false, unavailable],
+        [false, batch, unavailable],
+        [true, empty],
+        [true, batch, ok],
+    ]) {
+        const p = fixture(login, registered, disabled, ...retry);
+        await p.start();
+        await p.shell();
+        if (retry.length === 2)
+            p.s.reset('rejected-device-ref'); // Upgrade from a pause reason alone.
+        await p.store.retry(await p.store.load(true), new Gio.Cancellable());
+        await tick();
+        check(p.timers[0]?.delay === (recovered ? 7 : 14), 'retry polls the saved device');
+        p.s.set_boolean('connected', false);
+        p.poller.stop();
+        p.queue.push(login, response({status: 1, id: 'replacement'}));
+        await p.start();
+        const saved = await p.store.load();
+        check(p.state === 'ok' && saved.record.device === (recovered ? device : 'replacement') &&
+            p.calls.filter(c => c.url.endsWith('devices.json')).length === (recovered ? 1 : 2),
+            'same user and name reuse the device only after successful recovery');
+    }
+
     const backoff = fixture(login, registered, null, response({}, 429), response({}, 503), empty, empty);
     await backoff.start();
     await backoff.shell();
