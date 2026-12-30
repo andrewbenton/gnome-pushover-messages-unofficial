@@ -118,8 +118,8 @@ const AboutPage = GObject.registerClass(
                 vexpand: false,
             });
 
-            const maintainerAbout = new Gtk.Label({
-                label: _('Maintained by: %s').format('Christian Wittenberg\n'),
+            const authorAbout = new Gtk.Label({
+                label: _('Original author: %s').format('Christian Wittenberg\n'),
                 use_markup: true,
                 hexpand: false,
                 vexpand: false,
@@ -131,12 +131,17 @@ const AboutPage = GObject.registerClass(
                 vexpand: false,
             });
             const codeAbout = new Gtk.Label({
-                label: _('This GNOME Extension is not build by Pushover LLC but by me and it does <b>NOT</b> save\n or process any of your personal data outside of your device. See for yourself at Github %s.').format('<a href="https://github.com/cwittenberg/gnome-pushover-messages-unofficial">here</a>\n\nPushover is a trademark of Pushover LLC'),
+                label: _('This is an unofficial Pushover Open Client.') + '\n' +
+                    _('Pushover does not release or support this extension.') + '\n' +
+                    '<a href="https://github.com/andrewbenton/gnome-pushover-messages-unofficial">' +
+                    _('Source code for this fork on GitHub') + '</a>\n\n' +
+                    _('Pushover is a trademark of Pushover LLC.'),
                 use_markup: true,
+                justify: Gtk.Justification.CENTER,
                 hexpand: false,
                 vexpand: false,
             });
-            providerBox.append(maintainerAbout);
+            providerBox.append(authorAbout);
             providerBox.append(providerAbout);
             providerBox.append(codeAbout);
             providerGroup.add(providerBox);

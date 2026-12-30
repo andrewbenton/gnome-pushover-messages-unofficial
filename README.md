@@ -1,33 +1,81 @@
 # Pushover Messages GNOME extension (unofficial)
-This extension is a privacy respecting Pushover notification client for GNOME.
 
-Requires GNOME Shell 46 or newer (46–51 supported). Older GNOME Shell versions
-(40–45) are no longer supported: they cannot load the modern extension format
-this release uses.
+[This fork](https://github.com/andrewbenton/gnome-pushover-messages-unofficial)
+displays Pushover messages as desktop notifications on GNOME Shell 46–51.
+It is an unofficial Pushover Open Client. Pushover does not release or support it.
 
-GNOME notifications:
+## Install from source
 
-![image](https://user-images.githubusercontent.com/4825211/193239910-3fab4768-9640-4831-9790-fce06d29ba52.png)
+- **Runtime:** Install GJS, libsoup 3, GTK 4, libadwaita and libsecret,
+  including their introspection data. Configure a persistent default keyring
+  with a Secret Service provider such as GNOME Keyring.
+- **Build:** Install Git, GNU Make, Python 3, GNU coreutils and GLib’s
+  `glib-compile-schemas`. Packaging also requires `zip`.
 
-## Sign in and manage notifications
+Clone outside the GNOME Shell extensions directory. Run the build and
+installation commands as your desktop user:
 
-Install GJS, libsoup 3, GTK 4, libadwaita and libsecret (including their
-introspection data). Configure a persistent default keyring with a Secret
-Service provider such as GNOME Keyring.
+```sh
+git clone https://github.com/andrewbenton/gnome-pushover-messages-unofficial
+cd gnome-pushover-messages-unofficial
+make check
+make
+make install
+```
 
-Open **Pushover → Settings**, enter your case-sensitive email, password and a
-device name, then choose **Sign in**. If prompted, submit the current two-factor
-code, including any leading zeros. You can cancel or retry a rejected code.
-Use 1–25 ASCII letters, digits, underscores or hyphens for the device name.
-If it is taken, edit the name and choose **Use new name**, or cancel.
+`make check` validates the settings schema without writing it to disk.
+`make` assembles the extension in `build/payload/`. `make install` rebuilds
+and copies it to `$XDG_DATA_HOME/gnome-shell/extensions/` under its UUID,
+`gnome-pushover-messages-unofficial@iwont.cyou`. The default location is
+`~/.local/share/gnome-shell/extensions/gnome-pushover-messages-unofficial@iwont.cyou/`.
 
-The [Pushover Open Client API](https://pushover.net/api/client#login) uses
-interactive login to receive messages. An application token is for sending
-messages. The extension discards your password and code and saves the user
-key, session secret, device ID and name together in your keyring. Preferences
-and Shell use an opaque reference in GSettings to share the active session.
-On upgrade, either process clears legacy email, password and device ID settings
-even when notifications are off. Sign in once to set up secure storage.
+Use a real directory for `build/`. Installation refuses symbolic links at
+the UUID directory or any managed path inside it. Reinstalling replaces
+managed files and preserves unrelated files, including cached icons.
+
+### Activate the extension
+
+1. On Wayland, log out and back in. On Xorg, you can also press **Alt+F2**,
+   type `r` and press **Enter** to restart GNOME Shell.
+2. Enable **Pushover Message Notifications** in the Extensions app or run:
+
+   ```sh
+   gnome-extensions enable gnome-pushover-messages-unofficial@iwont.cyou
+   ```
+
+3. Open **Pushover → Settings** from the top bar.
+
+## Sign in and register a device
+
+[Create a Pushover account](https://pushover.net/signup) if needed. Under the
+[Open Client API](https://pushover.net/api/client) rules, this extension counts
+as a Desktop device. To continue using it, you must already have a
+[Pushover for Desktop license](https://pushover.net/clients/desktop) or buy
+one within 30 days of device activation. This service license is separate
+from the extension’s GPL license.
+
+1. In **Pushover account**, enter your email address and password. Both are
+   case-sensitive. An application token can send messages but cannot start
+   the user session required to receive them.
+2. Choose a unique device name for this account (1–25 ASCII letters, digits,
+   `_` or `-`) and select **Sign in**.
+3. If prompted, enter the current two-factor code, including leading zeros,
+   and select **Submit**. You can cancel or retry a rejected code.
+4. If the device name is taken, edit it and select **Use new name**, or cancel.
+5. Send a test message to the newly registered device from your Pushover
+   dashboard and check for a GNOME notification.
+
+### Session storage and recovery
+
+The extension sends your login details to Pushover and discards the email,
+password and two-factor code after login. It stores the user key, session
+secret, device ID and device name together in your keyring. Preferences and
+Shell share the session through an opaque reference in GSettings. There is
+no plaintext fallback.
+
+On upgrade, opening Preferences or starting the extension clears legacy email,
+password and device ID settings even when notifications are off. Sign in once
+to migrate from those settings to keyring storage.
 
 - Turn **Pushover notifications** off to pause and back on to resume.
   Restarting Shell reuses the saved session.
@@ -38,48 +86,37 @@ even when notifications are off. Sign in once to set up secure storage.
   was incomplete, retry after unlocking to remove the retired entry. If
   Settings reports a permissions problem, restore write access to the
   extension settings and retry. Retired sessions stay disabled during recovery.
-  The extension has no plaintext fallback.
-- Temporary connection failures retry with increasing delays up to five
-  minutes. If Pushover rejects the session, sign in again. For a disabled
+- If Pushover rejects the session, sign in again. For a disabled
   device, re-enable it on pushover.net and retry, or sign in to register a
   device again.
 
+## Delivery and emergency alerts
 
-# Installation
-After completing one of the installation methods below, restart GNOME Shell (Xorg: Alt+F2, r, Enter - Wayland: log out or reboot) and enable the extension through the gnome-extensions app.
+The extension polls Pushover, normally waiting seven seconds between cycles.
+Messages can arrive late, especially after temporary failures, when the retry
+delay increases up to five minutes.
 
-## Using GNOME Extension Manager
-Open up the Extension Manager app in GNOME and simply search for 'Pushover'
-![image](https://user-images.githubusercontent.com/4825211/193472271-303e8cf9-3abe-4d31-a1f2-720c7386eb1b.png)
+**For critical alerts, use a client that supports emergency acknowledgment.**
+This extension shows [emergency messages](https://pushover.net/api/client#p2)
+as ordinary GNOME notifications, without a persistent alert or a way to
+acknowledge the receipt. Reporting the highest processed message ID clears
+the device’s queue through that ID. Neither clearing the queue nor dismissing
+the notification stops Pushover’s emergency retries.
 
-## From official GNOME Extensions site
-Visit the official GNOME page to quickly Toggle enablement of the extension here:
+## Optional build and staging commands
 
-[<img src="https://raw.githubusercontent.com/cwittenberg/thisipcan.cyou/main/img/get-it-on-ego.svg?sanitize=true" alt="Get it on GNOME Extensions" height="100" align="middle">](https://extensions.gnome.org/extension/5377/pushover-message-notifications/)
+Run individual targets from the checkout root:
 
-## From source
-Clone the repository outside the GNOME Shell extensions directory. Run these
-commands from the checkout root with GNU Make, Python 3, `glib-compile-schemas`
-(GLib), `zip` and GNU coreutils installed.
+```sh
+make schemas  # Reset build/payload/ and compile schemas/gschemas.compiled there
+make build    # Same as make (the default)
+make package  # Create build/gnome-pushover-messages-unofficial@iwont.cyou.shell-extension.zip
+make clean    # Remove only build/, leaving installations intact
+```
 
-- `make check` strictly validates the settings schema without compiling it to disk.
-- `make schemas` resets `build/payload/` and compiles the validated schema
-  into `build/payload/schemas/gschemas.compiled`.
-- `make` (or `make build`) assembles the extension in `build/payload/`.
-- `make package` creates `build/<uuid>.shell-extension.zip`.
-- `make install` installs for the current user under
-  `$XDG_DATA_HOME/gnome-shell/extensions/<uuid>/` (default:
-  `~/.local/share/gnome-shell/extensions/<uuid>/`).
-- `make clean` removes only `build/`, leaving installations intact.
-
-Build, package and install automatically regenerate the schema and read the
-UUID from `metadata.json`. Use a real directory for `build/`. Installation
-refuses symbolic links at the UUID directory or any managed path inside it.
-Reinstalling preserves unrelated files, including cached icons. After installing
-for your user, follow the restart and enable instructions above.
-
-To inspect a staged installation without changing your GNOME Shell setup,
-replace the entire extensions directory with a temporary parent:
+To inspect the files without installing into GNOME Shell, use a temporary
+`INSTALL_ROOT` instead of the normal `make install` step. Make appends the
+UUID to this directory. Staging alone does not activate the extension.
 
 ```sh
 stage=$(mktemp -d)
@@ -89,7 +126,7 @@ ls "$stage"
 
 ## Development checks
 
-From the repository root:
+Install Node.js for the diagnostics test and run from the repository root:
 
 ```sh
 make schemas
@@ -116,9 +153,8 @@ disposable account and keyring:
    active account. Sign out and verify keyring deletion, including after a
    locked sign-out followed by unlock and retry.
 
-# License
-The gnome extension is free software; you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation; either version 3 of the License, or (at your option) any later version.
+## License and credit
 
-# Author
-Developed by Christian Wittenberg.
-Questions: gnome@ipcan.cyou
+Christian Wittenberg is the original author. You may redistribute or modify
+this extension under the [GNU General Public License](LICENSE), version 3
+or (at your option) any later version.
