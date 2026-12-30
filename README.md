@@ -96,6 +96,19 @@ The extension polls Pushover, normally waiting seven seconds between cycles.
 Messages can arrive late, especially after temporary failures, when the retry
 delay increases up to five minutes.
 
+Notifications use the message title. If it is missing, empty or all whitespace,
+the heading uses the sending app’s name, falling back to **Pushover**.
+
+| Pushover priority | GNOME behavior |
+| --- | --- |
+| -2 | Clear from this device’s queue without a notification or history entry. |
+| -1 | Silent, low urgency. The message may appear only in history. |
+| 0, missing or invalid | Normal urgency. |
+| 1 | High urgency. GNOME still controls banners and sound. |
+| 2 or higher | Emergency message, currently shown once per delivery at normal urgency. |
+
+High urgency does not bypass Do Not Disturb or guarantee a banner or sound.
+
 **For critical alerts, use a client that supports emergency acknowledgment.**
 This extension shows [emergency messages](https://pushover.net/api/client#p2)
 as ordinary GNOME notifications, without a persistent alert or a way to
@@ -146,9 +159,13 @@ disposable account and keyring:
    settings are empty and debug logs and keyring labels contain no account data.
 2. Cancel a two-factor prompt, then sign in. Confirm one notification arrives
    for a test message. Pause, resume and restart Shell without signing in again.
-3. Lock the keyring before restarting Shell. Check for a single pause notice
+3. With banners enabled, send priorities -2 through 1 with and without titles.
+   Check headings and history against the table, including silence at -1 and
+   no entry at -2. Repeat with Do Not Disturb on and check that high urgency
+   respects it.
+4. Lock the keyring before restarting Shell. Check for a single pause notice
    and no background prompts. Unlock from Preferences and retry.
-4. Disable the device remotely and check recovery in both processes. Switch
+5. Disable the device remotely and check recovery in both processes. Switch
    accounts using the same device name and check that delivery follows the
    active account. Sign out and verify keyring deletion, including after a
    locked sign-out followed by unlock and retry.

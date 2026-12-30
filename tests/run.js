@@ -78,17 +78,17 @@ function fixture(...queue) {
             throw new Error(secret);
         return next;
     }, message => logs.push(message));
-    const f = {s, records, backend, store, calls, queue, api, notices: [], timers: []};
+    const f = {s, records, backend, store, calls, queue, api, notices: [], emergencies: [], timers: []};
     f.controller = new SignIn(s, store, api, state => f.state = state);
     f.start = () => f.controller.start(email, password, 'GNOME');
-    f.shell = async () => {
+    f.shell = async (notify = (...args) => f.notices.push(args)) => {
         const other = settings();
         f.poller = new Poller(other, new SessionStore(other, backend), api,
-            (...args) => f.notices.push(args), (delay, callback) => {
+            notify, (delay, callback) => {
                 const timer = {delay, callback};
                 f.timers.push(timer);
                 return () => f.timers.splice(f.timers.indexOf(timer), 1);
-            });
+            }, (...args) => f.emergencies.push(args));
         f.poller.start();
         await tick();
     };
@@ -455,6 +455,68 @@ async function storageTests() {
         replacement.records.has(previous), 'retry removes only the unpublished candidate');
 }
 
+async function deliveryTests() {
+    const suppressed = {id_str: id, priority: -2, message: 'hidden', icon: 'hidden'};
+    const first = {id_str: '1', priority: '-2', message: 'hidden'};
+    const emergency = {id_str: '8', priority: 2, app: 'Alarm', message: 'fire', receipt: secret, acked: 0};
+    const higher = {...emergency, id_str: '9', priority: '3', title: 'Alert', acked: 1};
+    const ordinary = {id_str: '2', app: 'Mail', message: 'body', icon: 'mail'};
+    const mixed = response({status: 1, messages: [
+        suppressed, higher, emergency, first, ordinary,
+        {...ordinary, id_str: '3', title: '', priority: '-1'},
+        {...ordinary, id_str: '4', title: '   ', priority: 0},
+        {...ordinary, id_str: '5', title: ' Inbox ', priority: 1},
+        {id_str: '6', message: 'fallback', priority: '1x'},
+        {...ordinary, id_str: '7', app: ' ', priority: 2.5},
+    ]});
+    const f = fixture(login, registered, mixed, null, mixed, ok);
+    await f.start();
+    await f.shell();
+    const run = f.poller.run;
+    check(JSON.stringify(f.notices) === JSON.stringify([
+        ['Mail', 'body', 'mail', 'NORMAL'],
+        ['Mail', 'body', 'mail', 'LOW'],
+        ['Mail', 'body', 'mail', 'NORMAL'],
+        [' Inbox ', 'body', 'mail', 'HIGH'],
+        ['Pushover', 'fallback', undefined, 'NORMAL'],
+        ['Pushover', 'body', 'mail', 'NORMAL'],
+    ]), 'ordinary delivery preserves content, resolves titles and selects urgency');
+    check(JSON.stringify(f.emergencies) === JSON.stringify([[emergency, 'Alarm'], [higher, 'Alert']]),
+        'emergency dispatch retains receipt metadata and resolved title');
+    check(f.calls.length === 4 && f.calls[3].form.message === id && !run.lastDeletedID &&
+        run.seen.size === 10 && run.seen.has(id), 'failed update retains suppressed maximum and deliveries');
+    await f.advance(14);
+    check(f.calls.length === 6 && f.calls[5].form.message === id && run.lastDeletedID === id &&
+        !run.seen.size && f.notices.length === 6 && f.emergencies.length === 2,
+        'retry clears through suppressed maximum without duplicate delivery');
+    f.poller.stop();
+
+    const silent = fixture(login, registered, response({status: 1, messages: [first, suppressed]}), ok);
+    await silent.start();
+    await silent.shell();
+    check(!silent.notices.length && !silent.emergencies.length && silent.calls.length === 4 &&
+        silent.calls[3].form.message === id && silent.poller.run.lastDeletedID === id &&
+        !silent.poller.run.seen.size, 'fully suppressed batch clears the device queue');
+    silent.poller.stop();
+
+    const interrupted = response({status: 1, messages: [suppressed, ordinary, first]});
+    const retry = fixture(login, registered, interrupted, interrupted, ok);
+    await retry.start();
+    let attempts = 0;
+    await retry.shell((...args) => {
+        if (++attempts === 1)
+            throw new Error('tray unavailable');
+        retry.notices.push(args);
+    });
+    check(retry.calls.length === 3 && retry.poller.run.seen.size === 1 &&
+        retry.poller.run.seen.has('1'), 'presentation failure stops before later suppression and update');
+    await retry.advance(14);
+    check(retry.notices.length === 1 && retry.calls[4].form.message === id &&
+        retry.poller.run.lastDeletedID === id && !retry.poller.run.seen.size,
+        'retry delivers the failed notification and processes remaining suppression');
+    retry.poller.stop();
+}
+
 async function pollTests() {
     const managed = fixture(login, registered, empty, challenge);
     await managed.start();
@@ -610,6 +672,7 @@ async function pollTests() {
 
 await authTests();
 await storageTests();
+await deliveryTests();
 await pollTests();
 check(logs.length > 0, 'captured debug output');
 print(`${checks} checks passed`);

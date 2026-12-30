@@ -176,7 +176,7 @@ async function exercise(debug) {
         const start = requests.length;
         const updates = () => requests.slice(start).filter(req => req.type === 'POST');
         const delivered = messages => JSON.stringify(notifications) ===
-            JSON.stringify(messages.map(msg => [msg.title, msg.message, msg.icon]));
+            JSON.stringify(messages.map(msg => [msg.title, msg.message, msg.icon, 'NORMAL']));
         async function tick(messages, update, ...logs) {
             reply({status: 1, messages});
             if (update)

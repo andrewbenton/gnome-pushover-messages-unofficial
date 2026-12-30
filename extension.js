@@ -145,9 +145,8 @@ export default class PushoverExtension extends Extension {
     // Create GNOME Notification
     // Modern (GNOME 46+) MessageTray pattern: one lazily created, reusable
     // source per extension; notifications are added via source.addNotification().
-    // NORMAL urgency keeps the notification in the tray/history, matching the
-    // non-transient behavior of previous releases.
-    notify(title, msg, iconName = null) {
+    // Keep history at every urgency and leave sound unset, including for LOW.
+    notify(title, msg, iconName = null, urgency = 'NORMAL') {
         if (!this._source) {
             this._source = new MessageTray.Source({
                 title: 'Pushover',
@@ -173,7 +172,7 @@ export default class PushoverExtension extends Extension {
             title,
             body: msg,
             gicon: appIcon ?? this._source.icon,
-            urgency: MessageTray.Urgency.NORMAL,
+            urgency: MessageTray.Urgency[urgency],
         });
 
         if (!appIcon) {
@@ -184,6 +183,11 @@ export default class PushoverExtension extends Extension {
             this._fallbackHandlers.set(notification, id);
         }
         this._source.addNotification(notification);
+    }
+
+    notifyEmergency(message, title) {
+        // Show one normal notice until persistent alerts and receipt actions are supported.
+        this.notify(title, message.message, message.icon);
     }
 
     enable() {
@@ -198,7 +202,8 @@ export default class PushoverExtension extends Extension {
         this.log('Started');
 
         this._poller = new Poller(this._settings, new SessionStore(this._settings),
-            new PushoverAPI(this._settings), this.notify.bind(this));
+            new PushoverAPI(this._settings), this.notify.bind(this), undefined,
+            this.notifyEmergency.bind(this));
         this._poller.start();
     }
 
