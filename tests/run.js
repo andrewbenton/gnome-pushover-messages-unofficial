@@ -308,6 +308,41 @@ async function storageTests() {
         check(dropped.state !== 'ok' && !dropped.s.get_boolean('connected'),
             `never report success after dropped ${key} write`);
     }
+    {
+        const f = fixture(login, registered, response({status: 1, id: 'other', secret: 'new'}),
+            response({status: 1, id: 'replacement'}));
+        await f.start();
+        const original = activeRef(f.s);
+        const saved = f.records.get(original);
+        check(f.state === 'ok' && f.s.get_boolean('connected') && original && saved,
+            'original session is connected and stored before replacement');
+
+        const setString = f.s.set_string.bind(f.s);
+        let candidate;
+        f.s.set_string = (key, value) => {
+            if (key === 'session-ref' && value) {
+                candidate = value;
+                return true;
+            }
+            return setString(key, value);
+        };
+        try {
+            await f.controller.start('other@example.org', password, 'GNOME');
+        } finally {
+            f.s.set_string = setString;
+        }
+
+        check(candidate && candidate !== original, 'attempted to publish a new session reference');
+        check(f.state === 'unavailable', 'dropped replacement reference reports storage failure');
+        check(!f.s.get_strv('pending-deletions').length, 'rollback clears both deletion entries');
+        check(!f.records.has(candidate), 'rollback removes the unpublished replacement');
+        const originalPaused = () => !f.s.get_boolean('connected') &&
+            f.s.get_string('session-ref') === original && activeRef(f.s) === original &&
+            f.records.size === 1 && f.records.get(original) === saved;
+        check(originalPaused(), 'rollback preserves only the original session, paused');
+        check(await f.store.cleanup() && originalPaused(),
+            'later cleanup leaves the original session intact and paused');
+    }
     const deniedQueue = fixture(login, registered, login);
     await deniedQueue.start();
     const {s, records, backend, store} = deniedQueue;
