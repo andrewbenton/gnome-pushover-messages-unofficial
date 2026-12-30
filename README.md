@@ -116,6 +116,28 @@ acknowledge the receipt. Reporting the highest processed message ID clears
 the device’s queue through that ID. Neither clearing the queue nor dismissing
 the notification stops Pushover’s emergency retries.
 
+### Image attachments
+
+The extension shows eligible notifications as text and may include the sending
+app’s icon. It does not fetch or display attached images. Previews are deferred
+because Open Client support remains unconfirmed.
+
+Pushover’s documentation and support pages (checked December 30, 2026):
+
+- [Message Downloading](https://pushover.net/api/client#download) defines `icon`
+  as the app icon and allows additional fields. It does not specify how to tell
+  whether an attachment is present or how to authenticate and download one.
+  Pushover marked the [Open Client image download request](https://support.pushover.net/i117-open-client-api-download-image-message)
+  **Declined**.
+- [Attachments](https://pushover.net/api#attachments) describes official apps
+  and limits uploads to one image of up to 5,242,880 bytes per message.
+  Open Client download formats, size limits and other restrictions remain unknown.
+- [Notification storage and delivery](https://support.pushover.net/i39-notification-storage-and-delivery)
+  describes automatic deletion of unacknowledged images after three days.
+  Neither that policy nor [Message Deleting](https://pushover.net/api/client#delete)
+  establishes how long an Open Client could retrieve an image or whether
+  clearing the device queue would end access.
+
 ## Optional build and staging commands
 
 Run individual targets from the checkout root:
