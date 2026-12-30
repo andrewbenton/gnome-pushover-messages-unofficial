@@ -192,6 +192,56 @@ disposable account and keyring:
    active account. Sign out and verify keyring deletion, including after a
    locked sign-out followed by unlock and retry.
 
+### GNOME Shell 46 notification history
+
+Install and activate the checkout in a fresh, disposable Shell 46.x session
+as above. Stay signed out. In Bash on that session’s bus, save the
+initial settings and create a magenta test icon with ImageMagick:
+
+```bash
+uuid=gnome-pushover-messages-unofficial@iwont.cyou
+ext=${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$uuid
+appearance() { gsettings --schemadir "$ext/schemas" "$1" org.gnome.shell.extensions.pushover icon-appearance "${@:2}"; }
+scheme() { gsettings "$1" org.gnome.desktop.interface color-scheme "${@:2}"; }
+old_mode=$(appearance get)
+old_scheme=$(scheme get)
+convert -size 75x75 xc:magenta "$ext/icons/history-test.png"
+appearance set light
+scheme set default
+```
+
+Open Looking Glass (**Alt+F2**, `lg`, **Enter**) and evaluate this once:
+
+```js
+((e) => { e.notify('Fallback', 'Logo test'); e.notify('Custom', 'Cache test', 'history-test'); })(Main.extensionManager.lookup('gnome-pushover-messages-unofficial@iwont.cyou').stateObj)
+```
+
+Close Looking Glass, let banners expire and open the clock. Check the icons
+beside **Fallback** (blue `img/logo-bar.png`) and **Custom** (magenta).
+Keep history open and run each command separately from the same terminal
+via remote access or a timed script. Capture both rows after each change.
+
+```bash
+appearance set dark      # Black img/logo-bar-dark.png
+appearance set light     # Blue
+scheme set prefer-dark   # Still blue
+scheme set default       # Still blue
+appearance set system    # Blue
+scheme set prefer-dark   # Black
+scheme set default       # Blue
+```
+
+Track the rows by title: Fallback may move above Custom when its icon changes.
+Custom must stay magenta. Compare both rows again after closing and reopening
+history. Do not resend, reload or judge by the panel or source icon. See the
+[run record](tests/gnome46-icon-history.md). Dismiss the entries, then clean up:
+
+```bash
+appearance set "$old_mode"
+scheme set "$old_scheme"
+rm "$ext/icons/history-test.png"
+```
+
 ## License and credit
 
 Christian Wittenberg is the original author. You may redistribute or modify
